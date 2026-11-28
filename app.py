@@ -1,5 +1,8 @@
 import json
 import math
+import io
+import wave
+import struct
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -122,6 +125,13 @@ def indicators(metrics,checks):
 def read_monitor():
     return listar_estado_monitoramento(limit=30)
 
+def alert_sound():
+    buf=io.BytesIO()
+    with wave.open(buf,"wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+        w.writeframes(b"".join(struct.pack("<h",int(3500*math.sin(2*math.pi*660*i/16000)*max(0,1-i/4000))) for i in range(4000)))
+    return buf.getvalue()
+
 @st.fragment(run_every="15s")
 def monitor(advanced):
     try:
@@ -200,6 +210,15 @@ def monitor(advanced):
         b.metric("Confirmações",f"{confirmations}/{required}" if eligible else "—")
         c.metric("Revalidação","Recente" if validated else "Sem validação atual")
         st.caption("Último candle fechado: "+stamp(row.get("ultimo_dado"))+" · horário de Brasília")
+    sound=st.checkbox("Som de novas observações simuladas",key="research_sound",help="Opcional; o navegador pode bloquear reprodução automática.")
+    event=(d.get("research") or {})
+    event_at=event.get("event_at")
+    event_age=age(event_at)
+    if healthy and fresh and event_age is not None and 0<=event_age<=150:
+        st.success("Nova observação registrada na pesquisa simulada · "+stamp(event_at,True))
+        if sound and st.session_state.get("last_sound_event")!=event_at:
+            st.session_state["last_sound_event"]=event_at
+            st.audio(alert_sound(),format="audio/wav",autoplay=True)
     st.subheader("Gráfico de mercado")
     frame=recent(d)
     if frame is not None:

@@ -24,6 +24,7 @@ from strategy import analyze_market
 from reliability import advance_confirmation, closed_five_minute, validate_ohlc
 from quota_budget import DailyBudget
 from research import create_trials, record_trials, settle_pending
+from telegram_alerts import notify_research
 
 
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -297,8 +298,11 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                             and 0 <= (pd.Timestamp(observed) - (data_1m.index[-1] + pd.Timedelta(minutes=1))).total_seconds() <= 150):
                             rows = create_trials("twelvedata", asset_key, data_1m.index[-1], observed, outcome["signal"],
                                 outcome["details"]["technical_score"], {"metrics": outcome["details"]["metrics"], "checks": outcome["details"]["checks"], "confirmations": streak})
-                            record_trials(rows)
-                            research_details["recorded"] = True
+                            inserted = record_trials(rows).data or []
+                            research_details["recorded"] = bool(inserted)
+                            if len(inserted) == 2:
+                                research_details["event_at"] = observed.isoformat()
+                                research_details["telegram"] = notify_research(rows, inserted)
                     except Exception:
                         logger.exception("Falha ao registrar pesquisa; monitoramento continua.")
                         research_details["error"] = "Falha no registro da pesquisa."
