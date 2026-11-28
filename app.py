@@ -1,6 +1,9 @@
 import json
+import math
 
 import pandas as pd
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import streamlit as st
 
 from data_feed import get_market_data
@@ -11,352 +14,342 @@ from strategy import analyze_market
 from reliability import quote_is_current
 from research import STRATEGY_VERSION
 
+st.set_page_config(page_title="TRADER AI PRO", page_icon="📈", layout="wide", initial_sidebar_state="collapsed")
+st.markdown("""
+<style>
+.block-container {max-width: 1320px; padding-top: 2rem; padding-bottom: 3rem;}
+[data-testid="stMetric"] {background:#111c2d; border:1px solid #26364a; padding: .85rem; border-radius:12px; height:100%;}
+[data-testid="stMetricValue"] {font-size:clamp(1rem,2vw,1.65rem);}
+[data-testid="stMetricLabel"] {color:#a6b6ca;}
+[data-testid="stVerticalBlockBorderWrapper"] {border-radius:14px;}
+.brand {letter-spacing:.18em;color:#5eead4;font-size:.72rem;font-weight:700;margin-bottom:.35rem;}
+.hero {padding:1.3rem 1.5rem;border:1px solid #26364a;border-radius:16px;background:linear-gradient(115deg,#14283b,#101927);}
+.hero h1 {font-size:clamp(1.6rem,4vw,2.5rem);margin:0;color:#f1f5f9;line-height:1.2;}
+.hero p {color:#b1bfd0;margin:.5rem 0 0;font-size:.92rem;}
+@media(max-width:760px) {
+.block-container {padding:1rem .8rem 2rem;}
+.hero {padding:1rem;}
+[data-testid="stMetric"] {padding:.65rem;}
+[data-testid="stMetricValue"] {font-size:1.2rem;}
+}
+</style>
+<div class="hero"><div class="brand">MARKET INTELLIGENCE / FOREX</div>
+<h1>TRADER AI PRO</h1><p>Monitoramento na nuvem · Análise técnica · Pesquisa simulada</p></div>
+""", unsafe_allow_html=True)
 
-st.set_page_config(
-    page_title="TRADER AI PRO",
-    page_icon="📈",
-    layout="wide",
-    initial_sidebar_state="collapsed",
-)
-
-st.markdown(
-    """
-    <style>
-    .block-container {max-width: 1180px; padding-top: 1.4rem; padding-bottom: 3rem;}
-    [data-testid="stMetricValue"] {font-size: 1.45rem;}
-    .tap-note {opacity: .75; font-size: .9rem;}
-    @media (max-width: 760px) {
-        .block-container {padding-left: .85rem; padding-right: .85rem; padding-top: .75rem;}
-        h1 {font-size: 1.85rem !important;}
-        h2 {font-size: 1.35rem !important;}
-        [data-testid="stMetricValue"] {font-size: 1.2rem;}
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
-st.title("📈 TRADER AI PRO")
-st.caption("Motor experimental de monitoramento técnico • foco em confirmação, rastreabilidade e leitura simples")
-
-modo_detalhado = st.toggle(
-    "Modo detalhado",
-    value=False,
-    help="Mostra score, métricas, confirmações, revalidação e gráfico recente.",
-)
-
-st.info(
-    "O 5M confirma a tendência e o 1M procura o momento. "
-    "CALL/PUT exibidos aqui são candidatos técnicos; só uma cotação da corretora no instante da entrada pode validar execução real."
-)
-
-
-def _formatar_horario(value):
-    if not value:
-        return "Sem registro"
+def num(value, digits=2, suffix=""):
     try:
-        return (
-            pd.to_datetime(value, utc=True)
-            .tz_convert("America/Sao_Paulo")
-            .strftime("%d/%m/%Y %H:%M:%S")
-        )
-    except Exception:
-        return str(value)
-
-
-def _details(row):
-    value = row.get("detalhes") or {}
-    if isinstance(value, dict):
-        return value
-    if isinstance(value, str):
-        try:
-            parsed = json.loads(value)
-            return parsed if isinstance(parsed, dict) else {}
-        except Exception:
-            return {}
-    return {}
-
-
-def _recent_chart(details):
-    points = details.get("recent_prices") or []
-    if not isinstance(points, list) or len(points) < 2:
-        return None
-    try:
-        frame = pd.DataFrame(points)
-        frame["time"] = pd.to_datetime(frame["time"], utc=True, errors="coerce")
-        frame["close"] = pd.to_numeric(frame["close"], errors="coerce")
-        frame = frame.dropna().set_index("time").sort_index()
-        return frame[["close"]] if len(frame) >= 2 else None
-    except Exception:
-        return None
-
-
-def _score_label(score):
-    try:
-        value = float(score)
-    except (TypeError, ValueError):
+        n=float(value)
+        return f"{n:.{digits}f}{suffix}" if math.isfinite(n) else "—"
+    except (ValueError,TypeError):
         return "—"
-    return f"{value:.0f}/100"
 
+def stamp(value, short=False):
+    try:
+        t=pd.to_datetime(value,utc=True,errors="coerce")
+        if pd.isna(t): return "—"
+        return t.tz_convert("America/Sao_Paulo").strftime("%H:%M:%S" if short else "%d/%m/%Y %H:%M:%S")
+    except Exception:
+        return "—"
 
-st.divider()
-st.header("📡 Monitoramento automático")
-st.caption("Atualiza esta área a cada 15 segundos enquanto a página estiver aberta. O worker roda separadamente.")
+def age(value):
+    t=pd.to_datetime(value,utc=True,errors="coerce")
+    return None if pd.isna(t) else (pd.Timestamp.now(tz="UTC")-t).total_seconds()
 
+def details(row):
+    d=row.get("detalhes") or {}
+    if isinstance(d,str):
+        try: d=json.loads(d)
+        except ValueError: return {}
+    return d if isinstance(d,dict) else {}
+
+def recent(d):
+    points=d.get("recent_prices")
+    if not isinstance(points,list) or len(points)<2: return None
+    try:
+        f=pd.DataFrame(points)
+        f["time"]=pd.to_datetime(f["time"],utc=True,errors="coerce")
+        f["close"]=pd.to_numeric(f["close"],errors="coerce")
+        f=f.dropna(subset=["time","close"]).set_index("time").sort_index()
+        f=f[~f.index.duplicated(keep="last")]
+        f=f[f["close"].map(math.isfinite)]
+        return f if len(f)>=2 else None
+    except (ValueError,TypeError,KeyError):
+        return None
+
+def style_chart(fig,height=330):
+    fig.update_layout(height=height,template="plotly_dark",paper_bgcolor="#111c2d",plot_bgcolor="#111c2d",
+        font=dict(color="#b9c8da"),margin=dict(l=12,r=12,t=25,b=12),hovermode="x unified",
+        legend=dict(orientation="h",yanchor="bottom",y=1.02,x=0))
+    fig.update_xaxes(gridcolor="#26364a",rangeslider_visible=False)
+    fig.update_yaxes(gridcolor="#26364a",side="right",tickformat=".5f")
+    return fig
+
+def chart_recent(frame,advanced):
+    f=frame.copy()
+    x=f.index.tz_convert("America/Sao_Paulo").tz_localize(None)
+    fig=go.Figure(go.Scatter(x=x,y=f.close,name="Fechamento",line=dict(color="#5eead4",width=2)))
+    if advanced and len(f)>=21:
+        for span,color in [(9,"#fbbf24"),(21,"#818cf8")]:
+            fig.add_trace(go.Scatter(x=x,y=f.close.ewm(span=span,adjust=False).mean(),name=f"EMA {span} (janela)",line=dict(color=color,width=1.3)))
+    style_chart(fig)
+    fig.update_yaxes(autorange=True)
+    st.plotly_chart(fig,use_container_width=True,config={"displaylogo":False,"scrollZoom":False})
+    st.caption("Horário de Brasília · Fechamentos 1M publicados pelo motor, não ticks ao vivo." + (" EMAs locais calculadas apenas sobre a janela exibida; podem diferir das EMAs da estratégia." if advanced else ""))
+
+CHECKS={
+"trend_5m_consistent":"Consistência da tendência 5M","ema_5m":"Alinhamento EMA 5M","macd_5m":"Alinhamento MACD 5M","price_5m":"Preço vs. EMA 5M",
+"ema_1m":"Alinhamento EMA 1M","macd_1m":"Alinhamento MACD 1M","price_1m":"Preço vs. EMA 1M",
+"rsi_1m":"Faixa RSI 1M","momentum_1m":"Momentum 1M","candle_1m":"Direção do candle 1M"}
+def indicators(metrics,checks):
+    if not metrics and not checks:
+        st.info("O motor não publicou indicadores para este ciclo. Isso pode ocorrer com mercado fechado ou sem confluência.")
+        return
+    if metrics:
+        c1,c2,c3=st.columns(3)
+        c1.metric("RSI · 1M",num(metrics.get("rsi_1m")))
+        c2.metric("ATR · 1M",num(metrics.get("atr_pct_1m"),5,"%"))
+        c3.metric("ATR · 5M",num(metrics.get("atr_pct_5m"),5,"%"))
+        c1,c2,c3=st.columns(3)
+        c1.metric("Consistência · 5M",num(metrics.get("trend_consistency_5m"),1,"%"))
+        c2.metric("Distância EMA / ATR",num(metrics.get("ema_gap_5m_atr"),3))
+        c3.metric("Momentum · 3M",num(metrics.get("momentum_3m"),6))
+    if checks:
+        st.dataframe(pd.DataFrame([{"Filtro":CHECKS.get(k,k),"Estado":"Alinhado" if v is True else "Não alinhado" if v is False else "Não informado"} for k,v in checks.items()]),hide_index=True,use_container_width=True)
+    st.caption("RSI mede momentum; ATR mede volatilidade; EMA e MACD ajudam a avaliar tendência. Filtros são regras técnicas, não probabilidades de vitória.")
+
+@st.cache_data(ttl=10,show_spinner=False)
+def read_monitor():
+    return listar_estado_monitoramento(limit=30)
 
 @st.fragment(run_every="15s")
-def render_monitoramento():
+def monitor(advanced):
     try:
-        rows = listar_estado_monitoramento(limit=30)
-    except Exception as error:
-        st.error(
-            "Não foi possível consultar o monitoramento compartilhado. "
-            f"Detalhe: {error}"
-        )
-        return
-
-    if not rows:
-        st.warning("A tabela existe, mas ainda não recebeu ciclos do worker.")
-        return
-
-    worker_rows = [row for row in rows if row.get("ativo") == "_WORKER"]
-    asset_rows = [row for row in rows if row.get("ativo") != "_WORKER"]
-
-    if worker_rows:
-        worker = worker_rows[0]
-        worker_details = _details(worker)
-        updated = pd.to_datetime(worker.get("atualizado_em"), utc=True, errors="coerce")
-        age_seconds = (
-            (pd.Timestamp.now(tz="UTC") - updated).total_seconds()
-            if not pd.isna(updated)
-            else None
-        )
-        market = worker_details.get("market") or {}
-        market_open = market.get("open")
-
-        col1, col2, col3, col4 = st.columns(4)
-        col1.metric("Fonte", str(worker.get("provider", "—")).upper())
-        col2.metric("Último ciclo", _formatar_horario(worker.get("ultimo_ciclo")))
-        if age_seconds is None:
-            health = "Indeterminada"
-        elif age_seconds > 300:
-            health = "Desatualizado"
-        elif worker.get("status") == "error":
-            health = "Erro"
-        elif worker.get("status") == "running":
-            health = "Executando"
-        else:
-            health = "Atualizado"
-        col3.metric("Motor", health)
-        col4.metric("Forex", "Aberto" if market_open is True else ("Fechado" if market_open is False else "—"))
-
-        if age_seconds is not None and age_seconds > 300:
-            st.error("O worker não atualiza há mais de 5 minutos. Não use o estado abaixo como atual.")
-        elif worker.get("status") == "error":
-            st.error(worker.get("motivo") or "O último ciclo terminou com erro.")
-        elif market_open is False:
-            st.info("Mercado Forex fechado no fim de semana. O worker preserva a cota da API e aguarda a reabertura.")
-
-        if modo_detalhado:
-            usage = worker_details.get("api_usage") or {}
-            cycle_duration = worker_details.get("cycle_duration_seconds")
-            budget = worker_details.get("credit_budget") or {}
-            if usage or budget or cycle_duration is not None:
-                with st.expander("Detalhes do motor", expanded=False):
-                    if cycle_duration is not None:
-                        st.write(f"Duração do último ciclo: **{cycle_duration}s**")
-                    if budget:
-                        st.write("Orçamento local estimado de créditos", budget)
-                    if usage:
-                        st.write(
-                            "Uso da API: ",
-                            {
-                                "plano": usage.get("plan_category"),
-                                "uso_minuto": usage.get("current_usage"),
-                                "limite_minuto": usage.get("plan_limit"),
-                                "uso_dia": usage.get("daily_usage"),
-                                "limite_dia": usage.get("plan_daily_limit"),
-                            },
-                        )
-
-    if not asset_rows:
-        st.info("O worker ainda não publicou nenhum ativo.")
-        return
-
-    for row in asset_rows:
-        details = _details(row)
-        status = row.get("status", "error")
-        candidate = row.get("sinal_candidato", "AGUARDAR")
-        score = details.get("technical_score", 0)
-        confirmations = details.get("candidate_confirmations", 0)
-        required = details.get("required_confirmations", 2)
-        revalidation = details.get("provider_revalidation") or {}
-        updated = pd.to_datetime(row.get("atualizado_em"), utc=True, errors="coerce")
-        age_seconds = (
-            (pd.Timestamp.now(tz="UTC") - updated).total_seconds()
-            if not pd.isna(updated)
-            else None
-        )
-        stale = age_seconds is None or age_seconds > 300
-
-        with st.container(border=True):
-            title_col, signal_col, score_col = st.columns([2.2, 1.4, 1])
-            title_col.markdown(f"### {row.get('ativo', 'Ativo desconhecido')}")
-            title_col.caption(f"Fonte: {str(row.get('provider', '—')).upper()}")
-
-            if status == "error":
-                signal_col.error("Feed indisponível")
-            elif stale:
-                signal_col.warning("Dados desatualizados")
-            elif candidate in ("CALL", "PUT"):
-                revalidation_state = revalidation.get("state")
-                if quote_is_current(revalidation):
-                    signal_col.warning(f"{candidate} • cotação recente no provedor")
-                elif revalidation.get("valid"):
-                    signal_col.warning(f"{candidate} • cotação expirada")
-                elif revalidation_state == "persistent_candidate":
-                    signal_col.warning(f"{candidate} • aguardando novo gatilho")
-                elif int(confirmations or 0) >= int(required or 2):
-                    signal_col.warning(f"{candidate} • sem revalidação atual")
-                else:
-                    signal_col.warning(f"{candidate} • confirmando {confirmations}/{required}")
-            else:
-                signal_col.success("AGUARDAR")
-
-            score_col.metric("Score técnico", _score_label(score))
-            st.caption("Score técnico mede confluência das regras do sistema; não é probabilidade de acerto.")
-            st.write(row.get("motivo") or "Sem detalhe adicional.")
-            st.caption(
-                f"Ciclo: {_formatar_horario(row.get('ultimo_ciclo'))} • "
-                f"último candle: {_formatar_horario(row.get('ultimo_dado'))}"
-            )
-
-            if candidate in ("CALL", "PUT"):
-                st.warning(
-                    "Candidato técnico detectado. Mesmo com revalidação na Twelve Data, "
-                    "a entrada real continua bloqueada até conferir a cotação da corretora no instante da operação."
-                )
-
-            if modo_detalhado:
-                chart = _recent_chart(details)
-                if chart is not None:
-                    st.markdown("**Últimos preços recebidos pelo worker**")
-                    st.line_chart(chart, height=220)
-
-                d1, d2, d3, d4 = st.columns(4)
-                d1.metric("Qualidade", str(details.get("quality", "—")))
-                d2.metric("Confirmações", f"{confirmations}/{required}")
-                lag = details.get("feed_lag_seconds")
-                d3.metric("Atraso do feed", f"{lag}s" if lag is not None else "—")
-                d4.metric("Último preço", str(details.get("last_close", "—")))
-
-                metrics = details.get("metrics") or {}
-                checks = details.get("checks") or {}
-                with st.expander("Indicadores e filtros", expanded=False):
-                    if metrics:
-                        st.write("Métricas", metrics)
-                    if checks:
-                        st.write("Filtros", checks)
-                    if revalidation:
-                        st.write("Última revalidação no provedor (registro histórico)", revalidation)
-
-
-render_monitoramento()
-
-
-st.divider()
-st.header("🧪 Pesquisa simulada")
-st.caption("Resultados hipotéticos de abertura de candles da Twelve Data; não são resultados da corretora. Versão: " + STRATEGY_VERSION)
-if st.button("Consultar resultados simulados"):
-    try:
-        report = obter_pesquisa_painel()
-        for expiry, counts in report.items():
-            st.markdown(f"**Expiração {expiry}M**")
-            c1,c2,c3 = st.columns(3)
-            c1.metric("Acertos / erros", f"{counts['ACERTO']} / {counts['ERRO']}")
-            rate = counts["taxa"]
-            c2.metric("Taxa sem empates", "Sem amostra" if rate is None else f"{rate:.1f}%")
-            c3.metric("Pendentes", counts["PENDENTE"])
-            st.caption(f"Empates: {counts['EMPATE']} • Sem dados: {counts['SEM_DADOS']}")
+        rows=read_monitor()
     except Exception:
-        st.info("Pesquisa ainda não disponível: confira a migração e as permissões do servidor.")
+        st.error("Monitoramento indisponível. Confira a URL, as credenciais e a permissão de leitura no Supabase.")
+        return
+    workers={r.get("provider"):r for r in rows if r.get("ativo")=="_WORKER"}
+    assets=[r for r in rows if r.get("ativo")!="_WORKER"]
+    if not assets:
+        st.info("Aguardando a primeira publicação de ativos pelo motor.")
+        return
+    options={f"{r.get('ativo','?').replace('FOREX:','')} · {r.get('provider','?')}":r for r in assets}
+    selected=st.selectbox("Ativo monitorado",list(options),key="monitor_asset")
+    row=options[selected]
+    d=details(row)
+    w=workers.get(row.get("provider"),{})
+    wd=details(w)
+    wa=age(w.get("atualizado_em"))
+    ra=age(row.get("atualizado_em"))
+    healthy=wa is not None and -5<=wa<=300 and w.get("status") in ("observed","running")
+    fresh=ra is not None and -5<=ra<=300 and row.get("status")=="observed"
+    market=(wd.get("market") or {}).get("open")
+    if market is None: market=d.get("market_open")
+    market_label="Aberto" if market is True else "Fechado" if market is False else "Não confirmado"
+    c1,c2,c3,c4=st.columns(4)
+    c1.metric("Motor na nuvem","Atualizado" if healthy else "Indisponível")
+    c2.metric("Mercado Forex",market_label)
+    c3.metric("Último ciclo",stamp(w.get("ultimo_ciclo"),True))
+    c4.metric("Provedor",str(row.get("provider","—")).upper())
+    if not healthy:
+        st.error("Motor sem atualização confiável. Nenhuma leitura atual pode ser confirmada.")
+    elif not fresh:
+        st.warning("O ativo está desatualizado ou com erro. Leitura bloqueada.")
+    elif market is False:
+        st.info("Forex fechado. Monitoramento continua ativo; novas cotações aguardam a reabertura.")
+    elif market is not True:
+        st.warning("Horário de mercado não confirmado neste ciclo.")
+    candidate=row.get("sinal_candidato")
+    quote=d.get("provider_revalidation") or {}
+    confirmations=d.get("candidate_confirmations",0)
+    required=d.get("required_confirmations",2)
+    try: confirmed=int(confirmations)>=max(1,int(required))
+    except (ValueError,TypeError): confirmed=False
+    eligible=healthy and fresh and market is True
+    validated=eligible and candidate in ("CALL","PUT") and confirmed and quote_is_current(quote)
+    with st.container(border=True):
+        a,b=st.columns([2,1])
+        with a:
+            st.caption("LEITURA TÉCNICA • SIMULAÇÃO")
+            if not eligible:
+                st.subheader("Aguardando dados válidos")
+            elif candidate in ("CALL","PUT"):
+                if validated:
+                    st.subheader("Candidato revalidado: "+candidate)
+                    st.warning("Cotação recente do provedor; não equivale a uma entrada confirmada na corretora.")
+                else:
+                    st.subheader("Aguardando confirmação")
+                    st.caption("Candidato técnico em análise; ainda não está revalidado neste instante.")
+            else:
+                st.subheader("Aguardar · sem leitura confirmada")
+            if healthy and fresh:
+                st.write(row.get("motivo") or "Sem detalhe adicional.")
+            else:
+                st.caption("O estado anterior não representa uma oportunidade atual.")
+        with b:
+            score=d.get("technical_score") if eligible else None
+            st.metric("Score técnico",num(score,0,"/100"))
+            try:
+                v=float(score)
+                if math.isfinite(v): st.progress(min(1.,max(0.,v/100)))
+            except (ValueError,TypeError): pass
+            st.caption("Confluência de regras, não chance de acerto.")
+        a,b,c=st.columns(3)
+        a.metric("Último fechamento",num(d.get("last_close"),5))
+        b.metric("Confirmações",f"{confirmations}/{required}" if eligible else "—")
+        c.metric("Revalidação","Recente" if validated else "Sem validação atual")
+        st.caption("Último candle fechado: "+stamp(row.get("ultimo_dado"))+" · horário de Brasília")
+    st.subheader("Gráfico de mercado")
+    frame=recent(d)
+    if frame is not None:
+        if not eligible: st.caption("Histórico publicado anteriormente; não representa cotação atual.")
+        chart_recent(frame,advanced)
+    else:
+        st.info("Sem série recente publicada. O gráfico aparecerá quando houver candles disponíveis.")
+    if advanced:
+        st.subheader("Terminal técnico")
+        c1,c2,c3=st.columns(3)
+        c1.metric("Qualidade publicada",str(d.get("quality","—")))
+        c2.metric("Atraso na coleta",num(d.get("feed_lag_seconds"),0," s"))
+        c3.metric("Idade do estado",num(ra,0," s"))
+        if not eligible: st.caption("Detalhes disponíveis são históricos, não atuais.")
+        with st.expander("Indicadores e filtros da estratégia",expanded=True):
+            indicators(d.get("metrics") or {},d.get("checks") or {})
+        with st.expander("Revalidação e rastreabilidade"):
+            st.write("Estado:",quote.get("state","Sem registro"))
+            st.write("Preço consultado:",num(quote.get("price"),5))
+            st.write("Horário da cotação:",stamp(quote.get("quote_timestamp")))
+            st.write("Validade atual:", "Recente" if validated else "Não confirmada")
+            st.caption("Não há validação com preços da IQ Option.")
+        with st.expander("Infraestrutura e consumo da API"):
+            st.write("Duração do ciclo:",num(wd.get("cycle_duration_seconds"),2," s"))
+            usage=wd.get("api_usage") or {}
+            c1,c2=st.columns(2)
+            c1.metric("Créditos no dia",num(usage.get("daily_usage"),0))
+            c2.metric("Limite diário",num(usage.get("plan_daily_limit"),0))
+            st.write("Orçamento local estimado:",wd.get("credit_budget") or "Sem registro")
+            st.caption("A tela consulta o Supabase a cada 15 segundos; a frequência do motor e da fonte é independente.")
 
-st.divider()
-st.header("📊 Desempenho histórico")
-st.caption(
-    "Esta seção usa a base histórica já existente. O novo monitor Forex ainda não mistura candidatos da Twelve Data com esse histórico."
-)
+@st.cache_data(ttl=45,show_spinner=False)
+def history(expiry,weekly):
+    return obter_estatisticas_painel(expiry,semanal=weekly)
 
+@st.cache_data(ttl=45,show_spinner=False)
+def research():
+    return obter_pesquisa_painel()
 
-def mostrar_estatisticas(titulo, expiracao, semanal=False):
-    st.subheader(titulo)
-    dados = obter_estatisticas_painel(expiracao, semanal=semanal)
-    col1, col2, col3, col4, col5 = st.columns(5)
-    col1.metric("Taxa de acerto", "Sem amostra" if dados["taxa"] is None else f"{dados['taxa']:.2f}%")
-    col2.metric("Acertos", dados["acertos"])
-    col3.metric("Erros", dados["erros"])
-    col4.metric("Empates", dados["empates"])
-    col5.metric("Pendentes", dados["pendentes"])
-    st.caption(f"Total de sinais avaliados: {dados['total']}")
+def performance_card(expiry,w,l,draw,pending,rate,missing=None):
+    with st.container(border=True):
+        st.markdown(f"**Expiração · {expiry} minuto(s)**")
+        c1,c2=st.columns(2)
+        c1.metric("Taxa sem empates","Sem amostra" if rate is None else num(rate,1,"%"))
+        c2.metric("Avaliados",w+l+draw)
+        c1,c2,c3=st.columns(3)
+        c1.metric("Acertos",w);c2.metric("Erros",l);c3.metric("Empates",draw)
+        if w+l:
+            st.progress(w/(w+l),text="Proporção de acertos entre resultados decisivos")
+        st.caption(f"Pendentes: {pending}"+(f" · Sem dados: {missing}" if missing is not None else ""))
+        if w+l<30: st.caption("Amostra pequena: não comprova eficácia nem rentabilidade.")
 
-
-try:
-    tab1, tab2 = st.tabs(["📅 Esta semana", "🌎 Histórico geral"])
-    with tab1:
-        mostrar_estatisticas("Expiração de 1 minuto", 1, semanal=True)
-        mostrar_estatisticas("Expiração de 5 minutos", 5, semanal=True)
-    with tab2:
-        mostrar_estatisticas("Expiração de 1 minuto", 1, semanal=False)
-        mostrar_estatisticas("Expiração de 5 minutos", 5, semanal=False)
-except Exception as erro:
-    st.warning(f"Não foi possível carregar as estatísticas: {erro}")
-
-
-st.divider()
-st.header("🔎 Consulta manual de referência")
-st.caption("Yahoo Finance é usado somente como referência técnica; não publica nem registra uma entrada.")
-
-ativos = {
-    "EUR/USD": "EURUSD",
-    "GBP/USD": "GBPUSD",
-    "USD/JPY": "USDJPY",
-    "AUD/USD": "AUDUSD",
-    "USD/CHF": "USDCHF",
-    "EUR/GBP": "EURGBP",
-}
-
-nome_ativo = st.selectbox("Selecione o ativo", list(ativos.keys()))
-asset = ativos[nome_ativo]
-
-if st.button("ANALISAR MERCADO", type="primary", use_container_width=True):
+def performance():
+    st.subheader("Desempenho da pesquisa")
+    st.caption("Resultados hipotéticos na Twelve Data · EUR/USD · "+STRATEGY_VERSION+" · sem execução na corretora.")
     try:
-        with st.spinner(f"Analisando {nome_ativo} em 1M e 5M..."):
-            data_1m = calculate_indicators(get_market_data(asset, 1))
-            data_5m = calculate_indicators(get_market_data(asset, 5))
-            result = analyze_market(data_1m, data_5m)
+        report=research()
+        cols=st.columns(2)
+        for col,expiry in zip(cols,(1,5)):
+            with col:
+                d=report[expiry]
+                performance_card(expiry,d["ACERTO"],d["ERRO"],d["EMPATE"],d["PENDENTE"],d["taxa"],d["SEM_DADOS"])
+    except Exception:
+        st.warning("Pesquisa indisponível. Verifique se a migração painel_resumos foi executada e se as funções RPC estão acessíveis.")
+    st.divider()
+    st.subheader("Histórico anterior")
+    st.caption("Base legada, separada da pesquisa atual. Não representa desempenho confirmado da estratégia nova.")
+    period=st.radio("Período",["Esta semana","Histórico geral"],horizontal=True)
+    try:
+        cols=st.columns(2)
+        for col,expiry in zip(cols,(1,5)):
+            with col:
+                d=history(expiry,period=="Esta semana")
+                performance_card(expiry,d["acertos"],d["erros"],d["empates"],d["pendentes"],d["taxa"])
+    except Exception:
+        st.warning("Estatísticas indisponíveis. Execute a migração painel_resumos no Supabase; não conceda acesso direto à tabela.")
 
-        st.subheader(f"Resultado técnico: {nome_ativo}")
-        r1, r2 = st.columns(2)
-        r1.metric("Leitura", result["signal"])
-        r2.metric("Score técnico", _score_label(result.get("score")))
-        st.write(result["reason"])
-        st.caption("Esse score não representa chance estatística de vitória.")
+@st.cache_data(ttl=60,show_spinner=False)
+def manual_data(asset):
+    return tuple(calculate_indicators(get_market_data(asset,m)) for m in (1,5))
 
-        if modo_detalhado:
-            with st.expander("Detalhamento técnico", expanded=True):
-                st.write("Métricas", result.get("metrics", {}))
-                st.write("Filtros", result.get("checks", {}))
-            st.markdown(f"#### {nome_ativo} — 1 minuto")
-            st.line_chart(data_1m["close"])
-            st.markdown(f"#### {nome_ativo} — 5 minutos")
-            st.line_chart(data_5m["close"])
+def candle_chart(frame,minutes,advanced):
+    f=frame.tail(90).copy()
+    x=f.index.tz_convert("America/Sao_Paulo").tz_localize(None)
+    rows=3 if advanced else 1
+    fig=make_subplots(rows=rows,cols=1,shared_xaxes=True,vertical_spacing=.06,row_heights=[.6,.2,.2] if advanced else [1])
+    fig.add_trace(go.Candlestick(x=x,open=f.open,high=f.high,low=f.low,close=f.close,name="Candles",
+        increasing_line_color="#2dd4bf",decreasing_line_color="#fb7185"),row=1,col=1)
+    for key,color in [("EMA9","#fbbf24"),("EMA21","#818cf8")]:
+        fig.add_trace(go.Scatter(x=x,y=f[key],name=key,line=dict(color=color,width=1.2)),row=1,col=1)
+    if advanced:
+        fig.add_trace(go.Scatter(x=x,y=f.RSI,name="RSI",line=dict(color="#c4b5fd")),row=2,col=1)
+        for level in (30,70): fig.add_hline(y=level,line_dash="dot",line_color="#64748b",row=2,col=1)
+        fig.add_trace(go.Scatter(x=x,y=f.MACD,name="MACD",line=dict(color="#60a5fa")),row=3,col=1)
+        fig.add_trace(go.Scatter(x=x,y=f.MACD_SIGNAL,name="Sinal MACD",line=dict(color="#fbbf24")),row=3,col=1)
+        fig.add_trace(go.Bar(x=x,y=f.MACD-f.MACD_SIGNAL,name="Histograma",marker_color="#64748b"),row=3,col=1)
+    style_chart(fig,620 if advanced else 370)
+    if advanced:
+        fig.update_yaxes(range=[0,100],tickformat=".0f",row=2,col=1)
+        fig.update_yaxes(tickformat=".6f",row=3,col=1)
+    st.plotly_chart(fig,use_container_width=True,config={"displaylogo":False,"scrollZoom":False})
+    st.caption(f"Yahoo Finance · {minutes}M · horário de Brasília · referência, não cotação da corretora.")
 
-    except Exception as error:
-        st.error(f"Não foi possível realizar a análise: {error}")
+def manual(advanced):
+    st.subheader("Consulta manual")
+    st.caption("Fonte separada: Yahoo Finance. Consulta sob demanda; não publica candidatos no motor nem registra operações.")
+    assets={"EUR/USD":"EURUSD","GBP/USD":"GBPUSD","USD/JPY":"USDJPY","AUD/USD":"AUDUSD","USD/CHF":"USDCHF","EUR/GBP":"EURGBP"}
+    name=st.selectbox("Par de moedas",list(assets),key="manual_asset")
+    minutes=st.radio("Gráfico", [1,5],format_func=lambda m:f"{m} minuto(s)",horizontal=True)
+    if st.button("Consultar mercado",type="primary",use_container_width=True):
+        try:
+            with st.spinner("Consultando candles fechados..."):
+                a,b=manual_data(assets[name])
+            st.session_state["manual_result"]=(name,pd.Timestamp.now(tz="UTC"),a,b)
+        except Exception as e:
+            st.session_state.pop("manual_result",None)
+            st.warning(str(e))
+    saved=st.session_state.get("manual_result")
+    if saved is None or saved[0]!=name:
+        st.info("Selecione um par e consulte para abrir o gráfico.")
+        return
+    _,when,a,b=saved
+    st.caption("Consulta realizada às "+stamp(when)+"; use o botão para renovar.")
+    result=analyze_market(a,b)
+    st.write(result["reason"])
+    st.caption("Leitura de referência; não é uma entrada validada.")
+    if advanced:
+        f=a if minutes==1 else b
+        c1,c2,c3=st.columns(3)
+        c1.metric("RSI",num(f.RSI.iloc[-1]))
+        c2.metric("ATR",num(f.ATR.iloc[-1],6))
+        c3.metric("MACD",num(f.MACD.iloc[-1],6))
+        c1,c2=st.columns(2)
+        c1.metric("Mínima · 20 candles",num(f.low.tail(20).min(),5))
+        c2.metric("Máxima · 20 candles",num(f.high.tail(20).max(),5))
+        st.caption("Extremos da janela observada, não níveis garantidos de suporte/resistência.")
+    candle_chart(a if minutes==1 else b,minutes,advanced)
+    if advanced:
+        with st.expander("Filtros e métricas da estratégia"):
+            indicators(result.get("metrics") or {},result.get("checks") or {})
 
+mode=st.radio("Modo de visualização",["Essencial","Detalhado"],horizontal=True,help="Detalhado abre indicadores, rastreabilidade e ferramentas gráficas adicionais.")
+advanced=mode=="Detalhado"
+section=st.radio("Área de trabalho",["Mercado","Desempenho","Consulta manual"],horizontal=True)
+if section=="Mercado":
+    monitor(advanced)
+elif section=="Desempenho":
+    performance()
+else:
+    manual(advanced)
 
 st.divider()
-st.caption(
-    "TRADER AI PRO • sistema experimental de análise e monitoramento. "
-    "Não executa operações e não garante resultados financeiros."
-)
+st.caption("TRADER AI PRO · Monitoramento experimental e pesquisa simulada · Não executa operações, não usa preços oficiais da IQ Option e não garante resultados financeiros.")
