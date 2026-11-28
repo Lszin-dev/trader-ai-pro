@@ -55,3 +55,7 @@ A configuração `render.yaml` permanece com `autoDeploy: false`; nenhum serviç
 ## Backup — preparação
 
 - `backup.py` exporta as tabelas de aplicação sem modificar dados, cifra e autentica a cópia, valida contagens/chaves e permite envio opcional a bucket privado com verificação por leitura. Limite de 100 mil linhas por tabela e 64 MiB de JSON; não é backup transacional nem inclui todo o projeto. `docs/BACKUP.md` documenta configuração, agendamento e recuperação. Ainda não há bucket, credenciais, backup real, agendamento ou ensaio de restauração.
+
+## Estatísticas públicas de leitura limitada
+
+O painel usa funções RPC de agregação `trader_historico_resumo` e `trader_pesquisa_resumo` com chave anon. Execute `supabase/migrations/20261128_painel_resumos.sql` no SQL Editor. Não é necessário conceder SELECT nas tabelas privadas ao anon. Os resumos são públicos; pesquisa limitada ao EUR/USD e à versão technical-v2.1. A taxa sem amostra aparece como indisponível. Worker não precisa de redeploy para esta alteração.

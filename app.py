@@ -4,12 +4,12 @@ import pandas as pd
 import streamlit as st
 
 from data_feed import get_market_data
-from historico import obter_estatisticas
+from panel_stats import obter_estatisticas_painel, obter_pesquisa_painel
 from indicators import calculate_indicators
 from monitor_state import listar_estado_monitoramento
 from strategy import analyze_market
 from reliability import quote_is_current
-from research import summarize_research, STRATEGY_VERSION
+from research import STRATEGY_VERSION
 
 
 st.set_page_config(
@@ -269,7 +269,7 @@ st.header("🧪 Pesquisa simulada")
 st.caption("Resultados hipotéticos de abertura de candles da Twelve Data; não são resultados da corretora. Versão: " + STRATEGY_VERSION)
 if st.button("Consultar resultados simulados"):
     try:
-        report = summarize_research("twelvedata", "FOREX:EURUSD")
+        report = obter_pesquisa_painel()
         for expiry, counts in report.items():
             st.markdown(f"**Expiração {expiry}M**")
             c1,c2,c3 = st.columns(3)
@@ -290,9 +290,9 @@ st.caption(
 
 def mostrar_estatisticas(titulo, expiracao, semanal=False):
     st.subheader(titulo)
-    dados = obter_estatisticas(expiracao, semanal=semanal)
+    dados = obter_estatisticas_painel(expiracao, semanal=semanal)
     col1, col2, col3, col4, col5 = st.columns(5)
-    col1.metric("Taxa de acerto", f"{dados['taxa']:.2f}%")
+    col1.metric("Taxa de acerto", "Sem amostra" if dados["taxa"] is None else f"{dados['taxa']:.2f}%")
     col2.metric("Acertos", dados["acertos"])
     col3.metric("Erros", dados["erros"])
     col4.metric("Empates", dados["empates"])
