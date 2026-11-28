@@ -153,15 +153,19 @@ def main():
         bucket = os.getenv("BACKUP_S3_BUCKET")
         if args.cloud and not bucket:
             parser.error("Configure BACKUP_S3_BUCKET para usar --cloud.")
-        from historico import obter_cliente
-        payload = collect(obter_cliente(), not args.without_research)
+        from supabase import create_client
+        url = os.environ["SUPABASE_URL"]
+        service_key = os.environ["SUPABASE_KEY"]
+        payload = collect(create_client(url, service_key), not args.without_research)
         token = seal(payload, key.encode())
         target = write_encrypted(token, args.directory)
         report = verify(target.read_bytes(), key.encode())
         report["file"] = str(target)
         if args.cloud:
             import boto3
-            client = boto3.client("s3", endpoint_url=os.getenv("BACKUP_S3_ENDPOINT") or None)
+            from botocore.config import Config
+            client = boto3.client("s3", endpoint_url=os.getenv("BACKUP_S3_ENDPOINT") or None,
+                                  config=Config(connect_timeout=10, read_timeout=30, retries={"max_attempts": 2}))
             object_key = "trader-ai-pro/" + target.name
             report["cloud_sha256"] = upload_verified(client, bucket, object_key, token)
             report["cloud_object"] = object_key

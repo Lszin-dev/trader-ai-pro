@@ -1,0 +1,9 @@
+FROM python:3.11-slim
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 TZ=UTC
+WORKDIR /app
+COPY requirements-backup.txt ./
+RUN python -m pip install --no-cache-dir -r requirements-backup.txt
+RUN useradd --create-home --uid 10001 backup
+COPY --chown=backup:backup backup.py ./
+USER backup
+CMD ["python","backup.py","create","--cloud","--directory","/tmp/trader-backups"]
