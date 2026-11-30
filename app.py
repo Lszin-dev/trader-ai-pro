@@ -261,6 +261,15 @@ def monitor(advanced):
                 indicators(d.get("metrics") or {},d.get("checks") or {})
         with st.expander("Revalidação e rastreabilidade"):
             st.write("Estado:",quote.get("state","Sem registro"))
+            st.write("Motivo da revalidação:",quote.get("reason","Sem tentativa neste ciclo"))
+            st.write("Transporte:",quote.get("transport","—"))
+            stream=(d.get("research") or {}).get("stream") or {}
+            if stream:
+                st.write("WebSocket:",stream.get("state","—"))
+                st.write("Idade da última cotação:",num(stream.get("quote_age_seconds"),1," s"))
+                st.write("Cotações recebidas:",stream.get("ticks",0))
+                st.write("Recebidas com até 15 s de atraso:",stream.get("fresh_ticks",0))
+                st.caption("A idade no momento da análise também precisa estar dentro do limite.")
             st.write("Preço consultado:",num(quote.get("price"),5))
             st.write("Horário da cotação:",stamp(quote.get("quote_timestamp")))
             st.write("Validade atual:", "Recente" if validated else "Não confirmada")
