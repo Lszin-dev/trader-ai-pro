@@ -144,6 +144,7 @@ def analyze_market(data_1m: pd.DataFrame, data_5m: pd.DataFrame) -> Dict[str, ob
         return _wait("Volatilidade anormalmente alta; aguardando estabilização.")
 
     candidates = []
+    direction_diagnostics = {}
     for direction in ("CALL", "PUT"):
         score, metrics, checks = _direction_score(data_1m, data_5m, direction)
         hard_checks = (
@@ -156,20 +157,26 @@ def analyze_market(data_1m: pd.DataFrame, data_5m: pd.DataFrame) -> Dict[str, ob
             checks["rsi_1m"],
             checks["momentum_1m"],
         )
+        direction_diagnostics[direction] = {"score": round(score, 1), "metrics": metrics, "checks": checks, "mandatory_passed": sum(hard_checks), "mandatory_total": len(hard_checks)}
         if all(hard_checks):
             candidates.append((direction, score, metrics, checks))
 
     if not candidates:
-        return _wait("1M e 5M ainda não formaram uma confluência suficientemente consistente.")
+        best = max(direction_diagnostics.values(), key=lambda item: item["score"])
+        result = _wait("1M e 5M ainda não formaram uma confluência suficientemente consistente.", best["score"], best["metrics"], best["checks"])
+        result["direction_diagnostics"] = direction_diagnostics
+        return result
 
     direction, score, metrics, checks = max(candidates, key=lambda item: item[1])
     if score < MIN_TECHNICAL_SCORE:
-        return _wait(
+        result = _wait(
             f"Confluência parcial detectada, mas score técnico {score:.1f}/100 abaixo do mínimo {MIN_TECHNICAL_SCORE:.0f}.",
             score,
             metrics,
             checks,
         )
+        result["direction_diagnostics"] = direction_diagnostics
+        return result
 
     label = "alta" if direction == "CALL" else "baixa"
     return {
@@ -180,6 +187,7 @@ def analyze_market(data_1m: pd.DataFrame, data_5m: pd.DataFrame) -> Dict[str, ob
         ),
         "score": round(score, 1),
         "quality": _quality(score),
+        "direction_diagnostics": direction_diagnostics,
         "metrics": metrics,
         "checks": checks,
     }
