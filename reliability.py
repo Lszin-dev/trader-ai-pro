@@ -39,7 +39,14 @@ def advance_confirmation(previous, direction, candle_time, max_gap_seconds=180):
     else:
         delta = float("inf")
     count = previous["count"] + 1 if previous and previous["signal"] == direction and delta <= max_gap_seconds else 1
-    return {"signal":direction,"count":count,"candle":stamp.isoformat()}, True
+    state = {"signal":direction,"count":count,"candle":stamp.isoformat()}
+    if count > 1 and previous and previous.get("revalidated"):
+        state["revalidated"] = True
+    return state, True
+
+def should_revalidate(state, advanced, minimum=2):
+    """Retry only on new observations, never after a successful quote in this streak."""
+    return bool(advanced and state and state["count"] >= minimum and not state.get("revalidated"))
 
 def quote_is_current(quote, now=None, max_age_seconds=15):
     if not quote.get("valid") or quote.get("cached"):
