@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime, timezone, timedelta
-from quota_budget import DailyBudget
+from quota_budget import DailyBudget, adaptive_scan_interval
 
 class BudgetTests(unittest.TestCase):
     def test_daily_budget_and_rollover(self):
@@ -23,3 +23,24 @@ class BudgetTests(unittest.TestCase):
         b=DailyBudget()
         b.sync({"daily_usage":0,"plan_daily_limit":100})
         self.assertEqual(b.snapshot()["budget_limit"],95)
+
+
+class AdaptiveTests(unittest.TestCase):
+    def test_fast_only_for_pending_candidate_with_headroom(self):
+        now = datetime(2026,11,30,20,tzinfo=timezone.utc)
+        snapshot = {'budget_limit':750,'estimated_credits':500}
+        self.assertEqual(adaptive_scan_interval(snapshot,False,now),120)
+        self.assertEqual(adaptive_scan_interval(snapshot,True,now),60)
+
+    def test_tight_budget_paces_without_accelerating(self):
+        now = datetime(2026,11,30,15,10,tzinfo=timezone.utc)
+        snapshot = {'budget_limit':750,'estimated_credits':525}
+        self.assertEqual(adaptive_scan_interval(snapshot,True,now),180)
+
+    def test_exhaustion_does_not_increase_frequency(self):
+        now = datetime(2026,11,30,20,tzinfo=timezone.utc)
+        self.assertEqual(adaptive_scan_interval({'budget_limit':750,'estimated_credits':750},True,now),120)
+
+    def test_maximum_pacing_keeps_heartbeat(self):
+        now = datetime(2026,11,30,12,tzinfo=timezone.utc)
+        self.assertEqual(adaptive_scan_interval({'budget_limit':750,'estimated_credits':680},True,now),240)
