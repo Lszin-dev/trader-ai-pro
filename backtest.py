@@ -13,7 +13,7 @@ from indicators import calculate_indicators
 from strategy import analyze_market
 from reliability import validate_ohlc, closed_five_minute, advance_confirmation
 
-def replay(frame, scan_minutes=2, delay_minutes=1, expirations=(1,5), lookback=250):
+def replay(frame, scan_minutes=2, delay_minutes=1, expirations=(1,5), lookback=250, analyzer=None):
     if scan_minutes < 1 or delay_minutes < 1 or lookback < 155:
         raise ValueError("Parâmetros de replay inválidos.")
     if any(e not in (1,5) for e in expirations):
@@ -31,7 +31,7 @@ def replay(frame, scan_minutes=2, delay_minutes=1, expirations=(1,5), lookback=2
             state = None
             continue
         five = closed_five_minute(history)
-        analysis = analyze_market(calculate_indicators(history), calculate_indicators(five))
+        analysis = (analyzer or analyze_market)(calculate_indicators(history), calculate_indicators(five))
         state, advanced = advance_confirmation(state, analysis["signal"], history.index[-1], max_gap_seconds=scan_minutes*60)
         if not advanced or not state or state["count"] != 2:
             continue
