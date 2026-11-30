@@ -21,7 +21,7 @@ from indicators import calculate_indicators
 from market_guard import forex_market_status
 from monitor_state import salvar_estado_monitoramento
 from strategy import analyze_market
-from reliability import advance_confirmation, closed_five_minute, validate_ohlc
+from reliability import advance_confirmation, closed_five_minute, validate_ohlc, should_revalidate
 from quota_budget import DailyBudget, adaptive_scan_interval
 from research import create_trials, record_trials, settle_pending
 from telegram_alerts import notify_research
@@ -45,6 +45,8 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
+LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
+WORKER_REVISION = "2026-11-30-diagnostics-retry-v1"
 ADAPTIVE_SCAN_ENABLED = os.getenv("ADAPTIVE_SCAN_ENABLED", "true").lower() == "true"
 MIN_CANDIDATE_CONFIRMATIONS = max(2, int(os.getenv("MIN_CANDIDATE_CONFIRMATIONS", "2")))
 REVALIDATION_COOLDOWN_SECONDS = max(300, int(os.getenv("REVALIDATION_COOLDOWN_SECONDS", "600")))
@@ -112,7 +114,7 @@ def _recent_prices(data_1m: pd.DataFrame, limit: int = 60) -> List[Dict[str, obj
 def _persist_state(provider: str, result: Dict[str, object], data_1m=None) -> None:
     try:
         latest_data = None
-        details = {"modo": "OBSERVACAO"}
+        details = {"modo": "OBSERVACAO", "worker_revision": WORKER_REVISION}
         details.update(result.get("details") or {})
         if data_1m is not None and not data_1m.empty:
             latest_data = data_1m.index[-1] + pd.Timedelta(minutes=1)
@@ -160,7 +162,7 @@ def _analyze_frames(asset_key: str, data_1m: pd.DataFrame) -> Dict[str, object]:
 def _update_candidate_streak(asset: str, signal_value: str, candle_time=None):
     state, advanced = advance_confirmation(
         _CANDIDATE_STATE.get(asset), signal_value, candle_time,
-        max_gap_seconds=SCAN_INTERVAL_SECONDS + 60,
+        max_gap_seconds=LAST_SCHEDULED_INTERVAL_SECONDS + 60,
     )
     if state is None:
         _CANDIDATE_STATE.pop(asset, None)
@@ -290,9 +292,11 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
         outcome["details"]["required_confirmations"] = MIN_CANDIDATE_CONFIRMATIONS
 
         if outcome["signal"] in ("CALL", "PUT"):
-            if streak == MIN_CANDIDATE_CONFIRMATIONS and advanced:
+            if should_revalidate(_CANDIDATE_STATE.get(asset_key), advanced, MIN_CANDIDATE_CONFIRMATIONS):
                 revalidation = _revalidate_twelvedata(feed, symbol, asset_key)
                 outcome["details"]["provider_revalidation"] = revalidation
+                if revalidation.get("valid"):
+                    _CANDIDATE_STATE[asset_key]["revalidated"] = True
                 if revalidation.get("valid") and RESEARCH_ENABLED:
                     try:
                         observed = datetime.now(timezone.utc)
@@ -448,6 +452,7 @@ def run_cycle() -> Dict[str, int]:
 
 
 def main():
+    global LAST_SCHEDULED_INTERVAL_SECONDS
     signal.signal(signal.SIGTERM, _stop_worker)
     signal.signal(signal.SIGINT, _stop_worker)
     logger.info("TRADER AI PRO monitor iniciado; fonte=%s intervalo=%ss modo=OBSERVAÇÃO", ACTIVE_PROVIDER, SCAN_INTERVAL_SECONDS)
@@ -474,6 +479,7 @@ def main():
                 logger.info("Próximo ciclo em aproximadamente %ss; confirmação pendente=%s.", next_interval, pending)
         except Exception:
             logger.exception("Falha não tratada no ciclo do monitor.")
+        LAST_SCHEDULED_INTERVAL_SECONDS = next_interval
         elapsed = time.monotonic() - started
         wait_seconds = max(1, next_interval - int(elapsed))
         for _ in range(wait_seconds):
