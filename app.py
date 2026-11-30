@@ -263,7 +263,7 @@ def monitor(advanced):
             st.write("Estado:",quote.get("state","Sem registro"))
             st.write("Motivo da revalidação:",quote.get("reason","Sem tentativa neste ciclo"))
             st.write("Transporte:",quote.get("transport","—"))
-            stream=(d.get("research") or {}).get("stream") or {}
+            stream=wd.get("stream") or (d.get("research") or {}).get("stream") or {}
             if stream:
                 st.write("WebSocket:",stream.get("state","—"))
                 st.write("Idade da última cotação:",num(stream.get("quote_age_seconds"),1," s"))
