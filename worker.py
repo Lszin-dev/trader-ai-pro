@@ -24,6 +24,7 @@ from strategy import analyze_market
 from reliability import advance_confirmation, closed_five_minute, validate_ohlc, should_revalidate
 from quota_budget import DailyBudget, adaptive_scan_interval
 from research import create_trials, record_trials, settle_pending
+from shadow_research import observe_profiles, register_profiles
 from telegram_alerts import notify_research
 
 
@@ -46,7 +47,7 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
 LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
-WORKER_REVISION = "2026-11-30-diagnostics-retry-v1"
+WORKER_REVISION = "2026-11-30-paper-profiles-v1"
 ADAPTIVE_SCAN_ENABLED = os.getenv("ADAPTIVE_SCAN_ENABLED", "true").lower() == "true"
 MIN_CANDIDATE_CONFIRMATIONS = max(2, int(os.getenv("MIN_CANDIDATE_CONFIRMATIONS", "2")))
 REVALIDATION_COOLDOWN_SECONDS = max(300, int(os.getenv("REVALIDATION_COOLDOWN_SECONDS", "600")))
@@ -68,6 +69,7 @@ RUNNING = True
 _SYMBOL_CACHE: List[str] = []
 _SYMBOL_CACHE_AT = 0.0
 _CANDIDATE_STATE: Dict[str, Dict[str, object]] = {}
+_SHADOW_STATES = {}
 _REVALIDATION_CACHE: Dict[str, Dict[str, object]] = {}
 _USAGE_SNAPSHOT: Dict[str, object] = {}
 _USAGE_CHECKED_AT = 0.0
@@ -328,6 +330,26 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
             else:
                 outcome["reason"] += f" Aguardando confirmação consecutiva {streak}/{MIN_CANDIDATE_CONFIRMATIONS}."
 
+        if RESEARCH_ENABLED:
+            try:
+                diagnostics = outcome["details"].get("direction_diagnostics") or {}
+                profiles = observe_profiles(_SHADOW_STATES, asset_key, diagnostics, data_1m.index[-1],
+                                            LAST_SCHEDULED_INTERVAL_SECONDS + 60, MIN_CANDIDATE_CONFIRMATIONS)
+                research_details["experimental_profiles"] = profiles
+                if any(item["ready"] for item in profiles.values()):
+                    quote = outcome["details"].get("provider_revalidation") or {}
+                    # Separate experimental cooldown; main strategy keeps priority.
+                    # Reserve headroom and avoid another request on a main quote attempt.
+                    if not quote and _DAILY_BUDGET.snapshot()["estimated_credits"] + 12 < _DAILY_BUDGET.snapshot()["budget_limit"]:
+                        quote = _revalidate_twelvedata(feed, symbol, asset_key + ":shadow")
+                    events = register_profiles(_SHADOW_STATES, asset_key, profiles, diagnostics,
+                                               data_1m.index[-1], quote)
+                    if events:
+                        research_details["experimental_events"] = events
+                    research_details["experimental_quote_state"] = quote.get("state", "not_requested")
+            except Exception:
+                logger.exception("Falha na pesquisa experimental; estratégia principal preservada.")
+                research_details["experimental_error"] = "Falha na pesquisa paralela."
         outcome["details"]["research"] = research_details
         _persist_state("twelvedata", outcome, data_1m)
         return outcome
@@ -469,7 +491,7 @@ def main():
             if (ACTIVE_PROVIDER == "twelvedata" and ADAPTIVE_SCAN_ENABLED
                     and not totals["errors"] and forex_market_status()["open"]):
                 pending = any(0 < int(state["count"]) < MIN_CANDIDATE_CONFIRMATIONS
-                              for state in _CANDIDATE_STATE.values())
+                              for state in list(_CANDIDATE_STATE.values()) + list(_SHADOW_STATES.values()))
                 now = datetime.now(timezone.utc)
                 next_interval = adaptive_scan_interval(
                     _DAILY_BUDGET.snapshot(now), pending, now,
