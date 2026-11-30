@@ -234,7 +234,17 @@ def monitor(advanced):
         c3.metric("Idade do estado",num(ra,0," s"))
         if not eligible: st.caption("Detalhes disponíveis são históricos, não atuais.")
         with st.expander("Indicadores e filtros da estratégia",expanded=True):
-            indicators(d.get("metrics") or {},d.get("checks") or {})
+            diagnostics = d.get("direction_diagnostics") or {}
+            if diagnostics:
+                st.caption("Diagnóstico das duas direções: pontuação de regras, não probabilidade de acerto nem entrada.")
+                for direction in ("CALL", "PUT"):
+                    item = diagnostics.get(direction)
+                    if item:
+                        st.markdown(f"**{direction} — {num(item.get('score'),1,'/100')}**")
+                        st.caption(f"Filtros obrigatórios: {item.get('mandatory_passed','—')}/{item.get('mandatory_total','—')}")
+                        indicators(item.get("metrics") or {}, item.get("checks") or {})
+            else:
+                indicators(d.get("metrics") or {},d.get("checks") or {})
         with st.expander("Revalidação e rastreabilidade"):
             st.write("Estado:",quote.get("state","Sem registro"))
             st.write("Preço consultado:",num(quote.get("price"),5))
@@ -242,6 +252,7 @@ def monitor(advanced):
             st.write("Validade atual:", "Recente" if validated else "Não confirmada")
             st.caption("Não há validação com preços da IQ Option.")
         with st.expander("Infraestrutura e consumo da API"):
+            st.write("Versão do motor:",wd.get("worker_revision","Versão anterior / não identificada"))
             st.write("Duração do ciclo:",num(wd.get("cycle_duration_seconds"),2," s"))
             usage=wd.get("api_usage") or {}
             c1,c2=st.columns(2)
