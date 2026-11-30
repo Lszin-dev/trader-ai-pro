@@ -219,6 +219,20 @@ def monitor(advanced):
         if sound and st.session_state.get("last_sound_event")!=event_at:
             st.session_state["last_sound_event"]=event_at
             st.audio(alert_sound(),format="audio/wav",autoplay=True)
+    profiles=event.get("experimental_profiles") or {}
+    if profiles:
+        with st.expander("Pesquisa paralela — somente simulação"):
+            for name,item in profiles.items():
+                st.write(f"{name.capitalize()}: {item['candidate']} · {item['confirmations']} confirmações · score {item['score']}/100")
+            st.caption("Perfis experimentais não substituem a estratégia principal e não são indicações de operação.")
+    for trial in event.get("experimental_events") or []:
+        elapsed=age(trial.get("event_at"))
+        if healthy and fresh and elapsed is not None and 0<=elapsed<=150:
+            st.info("Nova pesquisa simulada · "+trial["profile"]+" · "+trial["direction"]+" · "+stamp(trial.get("entry_at"),True))
+            key=trial.get("event_at")
+            if sound and st.session_state.get("last_experimental_sound")!=key:
+                st.session_state["last_experimental_sound"]=key
+                st.audio(alert_sound(),format="audio/wav",autoplay=True)
     st.subheader("Gráfico de mercado")
     frame=recent(d)
     if frame is not None:
