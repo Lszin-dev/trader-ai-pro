@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 import pandas as pd
 from indicators import calculate_indicators
-from reliability import advance_confirmation, validate_ohlc, closed_five_minute, quote_is_current
+from reliability import advance_confirmation, validate_ohlc, closed_five_minute, quote_is_current, should_revalidate
 from backtest import replay, summarize
 
 def frame(n=280):
@@ -20,6 +20,23 @@ class ReliabilityTests(unittest.TestCase):
         state,advanced=advance_confirmation(state,"CALL",t+pd.Timedelta(minutes=2))
         self.assertTrue(advanced)
         self.assertEqual(state["count"],2)
+    def test_revalidation_retry_and_no_duplicate_success(self):
+        t=pd.Timestamp("2026-11-30T10:00Z")
+        state,advanced=advance_confirmation(None,"CALL",t)
+        self.assertFalse(should_revalidate(state,advanced))
+        state,advanced=advance_confirmation(state,"CALL",t+pd.Timedelta(minutes=2))
+        self.assertTrue(should_revalidate(state,advanced))
+        state,advanced=advance_confirmation(state,"CALL",t+pd.Timedelta(minutes=4))
+        self.assertTrue(should_revalidate(state,advanced))
+        state["revalidated"]=True
+        state,advanced=advance_confirmation(state,"CALL",t+pd.Timedelta(minutes=6))
+        self.assertFalse(should_revalidate(state,advanced))
+        state,advanced=advance_confirmation(state,"PUT",t+pd.Timedelta(minutes=8))
+        self.assertFalse(state.get("revalidated",False))
+        self.assertFalse(should_revalidate(state,advanced))
+        state,advanced=advance_confirmation(state,"PUT",t+pd.Timedelta(minutes=10))
+        self.assertTrue(should_revalidate(state,advanced))
+
     def test_gap_resets(self):
         t=pd.Timestamp("2026-11-30T10:00Z")
         state,_=advance_confirmation(None,"CALL",t)
