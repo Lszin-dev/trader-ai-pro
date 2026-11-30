@@ -4,3 +4,4 @@ requests>=2.32,<3
 supabase>=2,<3
 yfinance>=0.2.54,<2
 tzdata
+websocket-client==1.8.0
