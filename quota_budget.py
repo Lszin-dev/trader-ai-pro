@@ -1,7 +1,8 @@
 """Conservative per-process credit estimate; provider snapshot is authoritative
 only at the instant of retrieval. This is not a guarantee of account-wide usage.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+from math import ceil
 
 class DailyBudget:
     def __init__(self, cap=750):
@@ -43,3 +44,22 @@ class DailyBudget:
     def snapshot(self, now=None):
         self._roll(now)
         return {"estimated_credits":self.used,"budget_limit":self.limit,"utc_day":self.day.isoformat()}
+
+
+def adaptive_scan_interval(snapshot, pending_confirmation, now=None, base_interval=120, usage_interval=900):
+    """Pace reads until UTC reset; accelerate only with projected credit headroom."""
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    base = max(120, int(base_interval))
+    reset = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    seconds_left = (reset - now).total_seconds()
+    remaining = max(0, int(snapshot['budget_limit']) - int(snapshot['estimated_credits']))
+    # Account for usage polls and keep a buffer for candidate revalidation.
+    available = remaining - ceil(seconds_left / max(900, int(usage_interval))) - 12
+    if available <= 0:
+        return base
+    paced = ceil(seconds_left / available / 30) * 30
+    normal = max(base, min(240, paced))
+    # One early read plus one possible quote revalidation must fit the budget.
+    if pending_confirmation and available >= ceil(seconds_left / normal) + 2:
+        return 60
+    return normal
