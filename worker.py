@@ -479,6 +479,8 @@ def run_cycle() -> Dict[str, int]:
 
     duration = round(time.monotonic() - started, 2)
     worker_details.update({"cycle_duration_seconds": duration, "totals": totals, "credit_budget": _DAILY_BUDGET.snapshot() if ACTIVE_PROVIDER == "twelvedata" else {}})
+    if _STREAM is not None:
+        worker_details["stream"] = _STREAM.snapshot()
     logger.info("Ciclo concluído: %s (%.2fs)", totals, duration)
     _persist_state(ACTIVE_PROVIDER, {"asset": "_WORKER", "status": "observed", "signal": "AGUARDAR", "reason": f"Ciclo concluído: {totals}", "details": worker_details})
     return totals
