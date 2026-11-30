@@ -51,6 +51,15 @@ class AnalyzeMarketTests(unittest.TestCase):
         result = analyze_market(make_frame("up"), make_frame("down"))
         self.assertEqual(result["signal"], "AGUARDAR")
 
+    def test_rejected_candidate_keeps_both_diagnostics(self):
+        result = analyze_market(make_frame("up"), make_frame("down"))
+        self.assertEqual(result["signal"], "AGUARDAR")
+        self.assertGreater(result["score"], 0)
+        self.assertEqual(set(result["direction_diagnostics"]), {"CALL", "PUT"})
+        for item in result["direction_diagnostics"].values():
+            self.assertLess(item["mandatory_passed"], item["mandatory_total"])
+            self.assertIn("rsi_1m", item["checks"])
+
     def test_waits_when_data_is_insufficient(self):
         short = make_frame("up").head(10)
         result = analyze_market(short, make_frame("up"))
