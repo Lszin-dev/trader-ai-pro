@@ -305,18 +305,67 @@ def performance_card(expiry,w,l,draw,pending,rate,missing=None):
         st.caption(f"Pendentes: {pending}"+(f" · Sem dados: {missing}" if missing is not None else ""))
         if w+l<30: st.caption("Amostra pequena: não comprova eficácia nem rentabilidade.")
 
+@st.cache_data(ttl=30,show_spinner=False)
+def performance_snapshot():
+    from historico import obter_cliente
+    response = (obter_cliente().table("trader_performance_snapshot")
+                .select("report,updated_at").eq("id",True).limit(1).execute())
+    if not response.data:
+        raise RuntimeError("Resumo de desempenho ainda indisponível.")
+    row = response.data[0]
+    report = row["report"]
+    if not isinstance(report,dict) or not {"activity","profiles"} <= report.keys():
+        raise RuntimeError("Resumo de desempenho inválido.")
+    return row
+
+@st.fragment(run_every="30s")
 def performance():
-    st.subheader("Desempenho da pesquisa")
-    st.caption("Resultados hipotéticos na Twelve Data · EUR/USD · "+STRATEGY_VERSION+" · sem execução na corretora.")
+    st.subheader("Atividade do motor")
+    st.caption("EUR/USD · desde o início da auditoria · ciclos observados, não operações.")
     try:
-        report=research()
-        cols=st.columns(2)
-        for col,expiry in zip(cols,(1,5)):
-            with col:
+        snapshot=performance_snapshot()
+        report=snapshot["report"]
+        activity=report["activity"]
+        c1,c2=st.columns(2)
+        c1.metric("Análises realizadas",activity["analyses"])
+        c2.metric("Sem candidato principal",activity["no_candidate"])
+        c1,c2=st.columns(2)
+        c1.metric("Ciclos com candidato principal",activity["main_candidates"])
+        c2.metric("Bloqueios de revalidação principal",activity["main_blocks"])
+        with st.expander("Atividade por estratégia e infraestrutura"):
+            st.write("Ciclos com candidato · equilibrada:",activity["balanced_candidates"])
+            st.write("Ciclos com candidato · exploratória:",activity["exploratory_candidates"])
+            st.write("Ciclos com bloqueio de revalidação experimental:",activity["experimental_blocks"])
+            st.write("Erros de coleta:",activity["errors"])
+            st.write("Pausas por cota:",activity["quota_pauses"])
+            st.caption("Um candidato pode persistir em vários ciclos ou aparecer em mais de um perfil. Os contadores não são entradas únicas nem devem ser somados.")
+        st.caption("Último ciclo auditado: "+stamp(activity.get("last_cycle"),True)+" · início: "+stamp(activity.get("since"),True)+" · horário de Brasília")
+        st.caption("Resumo atualizado: "+stamp(snapshot.get("updated_at"),True))
+        st.divider()
+        st.subheader("Desempenho por estratégia")
+        st.caption("Pesquisa simulada na Twelve Data · EUR/USD · sem execução na corretora.")
+        tabs=st.tabs(["Conservadora","Equilibrada","Exploratória"])
+        for tab,key in zip(tabs,("conservadora","equilibrada","exploratoria")):
+            with tab:
+                profile=report["profiles"][key]
+                total=sum(sum(profile[str(e)][s] for s in ("ACERTO","ERRO","EMPATE","PENDENTE","SEM_DADOS")) for e in (1,5))
+                if total == 0:
+                    st.info("Nenhuma observação simulada registrada neste perfil. As análises e os candidatos bloqueados continuam na auditoria.")
+                cols=st.columns(2)
+                for col,expiry in zip(cols,(1,5)):
+                    with col:
+                        d=profile[str(expiry)]
+                        performance_card(expiry,d["ACERTO"],d["ERRO"],d["EMPATE"],d["PENDENTE"],d["taxa"],d["SEM_DADOS"])
+    except Exception:
+        st.warning("Resumo das três estratégias temporariamente indisponível. Os dados anteriores continuam preservados.")
+        try:
+            report=research()
+            st.caption("Resumo de contingência · estratégia conservadora.")
+            for expiry in (1,5):
                 d=report[expiry]
                 performance_card(expiry,d["ACERTO"],d["ERRO"],d["EMPATE"],d["PENDENTE"],d["taxa"],d["SEM_DADOS"])
-    except Exception:
-        st.warning("Pesquisa indisponível. Verifique se a migração painel_resumos foi executada e se as funções RPC estão acessíveis.")
+        except Exception:
+            st.caption("Resumo de contingência indisponível.")
     st.divider()
     st.subheader("Histórico anterior")
     st.caption("Base legada, separada da pesquisa atual. Não representa desempenho confirmado da estratégia nova.")
