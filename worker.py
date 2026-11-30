@@ -148,6 +148,7 @@ def _analyze_frames(asset_key: str, data_1m: pd.DataFrame) -> Dict[str, object]:
         "quality": analysis.get("quality", "AGUARDAR"),
         "metrics": analysis.get("metrics", {}),
         "checks": analysis.get("checks", {}),
+        "direction_diagnostics": analysis.get("direction_diagnostics", {}),
     }
     if signal_value in ("CALL", "PUT"):
         logger.warning("%s candidato=%s; ainda não é entrada executável. %s", asset_key, signal_value, reason)
