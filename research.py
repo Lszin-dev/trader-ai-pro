@@ -15,7 +15,7 @@ def _utc(value):
         raise ValueError("Timestamp exige fuso horário.")
     return stamp.tz_convert("UTC")
 
-def create_trials(provider, asset, candle_time, observed_at, direction, score, features):
+def create_trials(provider, asset, candle_time, observed_at, direction, score, features, strategy_version=STRATEGY_VERSION):
     """Schedule an entry at a strictly future minute; no observed close is a fill."""
     candle = _utc(candle_time)
     observed = _utc(observed_at)
@@ -25,7 +25,7 @@ def create_trials(provider, asset, candle_time, observed_at, direction, score, f
         raise ValueError("Candidato inválido.")
     entry = observed.floor("min") + pd.Timedelta(minutes=1)
     return [{
-        "provider": provider, "ativo": asset, "strategy_version": STRATEGY_VERSION,
+        "provider": provider, "ativo": asset, "strategy_version": strategy_version,
         "candle_time": candle.isoformat(), "observed_at": observed.isoformat(),
         "direction": direction, "expiration_minutes": expiry,
         "entry_at": entry.isoformat(), "target_at": (entry + pd.Timedelta(minutes=expiry)).isoformat(),
