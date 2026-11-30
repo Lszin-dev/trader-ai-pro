@@ -22,7 +22,7 @@ from market_guard import forex_market_status
 from monitor_state import salvar_estado_monitoramento
 from strategy import analyze_market
 from reliability import advance_confirmation, closed_five_minute, validate_ohlc
-from quota_budget import DailyBudget
+from quota_budget import DailyBudget, adaptive_scan_interval
 from research import create_trials, record_trials, settle_pending
 from telegram_alerts import notify_research
 
@@ -45,6 +45,7 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
+ADAPTIVE_SCAN_ENABLED = os.getenv("ADAPTIVE_SCAN_ENABLED", "true").lower() == "true"
 MIN_CANDIDATE_CONFIRMATIONS = max(2, int(os.getenv("MIN_CANDIDATE_CONFIRMATIONS", "2")))
 REVALIDATION_COOLDOWN_SECONDS = max(300, int(os.getenv("REVALIDATION_COOLDOWN_SECONDS", "600")))
 USAGE_CHECK_INTERVAL_SECONDS = max(900, int(os.getenv("USAGE_CHECK_INTERVAL_SECONDS", "900")))
@@ -456,12 +457,24 @@ def main():
         )
     while RUNNING:
         started = time.monotonic()
+        next_interval = SCAN_INTERVAL_SECONDS
         try:
-            run_cycle()
+            totals = run_cycle()
+            if (ACTIVE_PROVIDER == "twelvedata" and ADAPTIVE_SCAN_ENABLED
+                    and not totals["errors"] and forex_market_status()["open"]):
+                pending = any(0 < int(state["count"]) < MIN_CANDIDATE_CONFIRMATIONS
+                              for state in _CANDIDATE_STATE.values())
+                now = datetime.now(timezone.utc)
+                next_interval = adaptive_scan_interval(
+                    _DAILY_BUDGET.snapshot(now), pending, now,
+                    base_interval=SCAN_INTERVAL_SECONDS,
+                    usage_interval=USAGE_CHECK_INTERVAL_SECONDS,
+                )
+                logger.info("Próximo ciclo em aproximadamente %ss; confirmação pendente=%s.", next_interval, pending)
         except Exception:
             logger.exception("Falha não tratada no ciclo do monitor.")
         elapsed = time.monotonic() - started
-        wait_seconds = max(1, SCAN_INTERVAL_SECONDS - int(elapsed))
+        wait_seconds = max(1, next_interval - int(elapsed))
         for _ in range(wait_seconds):
             if not RUNNING:
                 break
