@@ -47,7 +47,9 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
 LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
-WORKER_REVISION = "2026-11-30-paper-profiles-v1"
+WORKER_REVISION = "2026-11-30-stream-quotes-v1"
+STREAM_ENABLED = os.getenv("TWELVE_DATA_STREAM_ENABLED", "true").lower() == "true"
+_STREAM = None
 ADAPTIVE_SCAN_ENABLED = os.getenv("ADAPTIVE_SCAN_ENABLED", "true").lower() == "true"
 MIN_CANDIDATE_CONFIRMATIONS = max(2, int(os.getenv("MIN_CANDIDATE_CONFIRMATIONS", "2")))
 REVALIDATION_COOLDOWN_SECONDS = max(300, int(os.getenv("REVALIDATION_COOLDOWN_SECONDS", "600")))
@@ -175,8 +177,13 @@ def _update_candidate_streak(asset: str, signal_value: str, candle_time=None):
 
 def _revalidate_twelvedata(feed, symbol: str, asset_key: str) -> Dict[str, object]:
     now_mono = time.monotonic()
+    if _STREAM is not None and _STREAM.symbol == symbol.upper():
+        stream_quote = _STREAM.current()
+        if stream_quote is not None:
+            return stream_quote
     cached = _REVALIDATION_CACHE.get(asset_key)
-    if cached and now_mono - float(cached["checked_mono"]) < REVALIDATION_COOLDOWN_SECONDS:
+    cooldown = REVALIDATION_COOLDOWN_SECONDS if cached and cached["payload"].get("valid") else min(120, REVALIDATION_COOLDOWN_SECONDS)
+    if cached and now_mono - float(cached["checked_mono"]) < cooldown:
         return {
             "valid": False,
             "provider": "twelvedata",
@@ -198,6 +205,7 @@ def _revalidate_twelvedata(feed, symbol: str, asset_key: str) -> Dict[str, objec
         payload = {
             "valid": bool(validation["valid"]),
             "provider": "twelvedata",
+            "transport": "rest",
             "state": "current",
             "price": validation.get("price"),
             "quote_timestamp": validation.get("entry_timestamp"),
@@ -340,7 +348,8 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                     quote = outcome["details"].get("provider_revalidation") or {}
                     # Separate experimental cooldown; main strategy keeps priority.
                     # Reserve headroom and avoid another request on a main quote attempt.
-                    if not quote and _DAILY_BUDGET.snapshot()["estimated_credits"] + 12 < _DAILY_BUDGET.snapshot()["budget_limit"]:
+                    if not quote and ((_STREAM is not None and _STREAM.current() is not None) or
+                                      _DAILY_BUDGET.snapshot()["estimated_credits"] + 12 < _DAILY_BUDGET.snapshot()["budget_limit"]):
                         quote = _revalidate_twelvedata(feed, symbol, asset_key + ":shadow")
                     events = register_profiles(_SHADOW_STATES, asset_key, profiles, diagnostics,
                                                data_1m.index[-1], quote)
@@ -350,6 +359,8 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
             except Exception:
                 logger.exception("Falha na pesquisa experimental; estratégia principal preservada.")
                 research_details["experimental_error"] = "Falha na pesquisa paralela."
+        if _STREAM is not None:
+            research_details["stream"] = _STREAM.snapshot()
         outcome["details"]["research"] = research_details
         _persist_state("twelvedata", outcome, data_1m)
         return outcome
@@ -474,7 +485,7 @@ def run_cycle() -> Dict[str, int]:
 
 
 def main():
-    global LAST_SCHEDULED_INTERVAL_SECONDS
+    global LAST_SCHEDULED_INTERVAL_SECONDS, _STREAM
     signal.signal(signal.SIGTERM, _stop_worker)
     signal.signal(signal.SIGINT, _stop_worker)
     logger.info("TRADER AI PRO monitor iniciado; fonte=%s intervalo=%ss modo=OBSERVAÇÃO", ACTIVE_PROVIDER, SCAN_INTERVAL_SECONDS)
@@ -483,6 +494,10 @@ def main():
             "Twelve Data: símbolos=%s; confirmação=%sx; revalidação do provedor com cooldown=%ss.",
             TWELVE_DATA_SYMBOLS, MIN_CANDIDATE_CONFIRMATIONS, REVALIDATION_COOLDOWN_SECONDS,
         )
+    if ACTIVE_PROVIDER == "twelvedata" and STREAM_ENABLED and TWELVE_DATA_SYMBOLS:
+        from quote_stream import QuoteStream
+        _STREAM = QuoteStream(os.environ["TWELVE_DATA_API_KEY"], TWELVE_DATA_SYMBOLS[0])
+        _STREAM.start()
     while RUNNING:
         started = time.monotonic()
         next_interval = SCAN_INTERVAL_SECONDS
@@ -508,6 +523,8 @@ def main():
             if not RUNNING:
                 break
             time.sleep(1)
+    if _STREAM is not None:
+        _STREAM.stop()
     logger.info("TRADER AI PRO monitor encerrado.")
 
 
