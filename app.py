@@ -211,6 +211,9 @@ def monitor(advanced):
         c.metric("Revalidação","Recente" if validated else "Sem validação atual")
         st.caption("Último candle fechado: "+stamp(row.get("ultimo_dado"))+" · horário de Brasília")
     sound=st.checkbox("Som de novas observações simuladas",key="research_sound",help="Opcional; o navegador pode bloquear reprodução automática.")
+    if st.button("Testar som no site",key="test_alert_audio"):
+        st.audio(alert_sound(),format="audio/wav")
+        st.caption("Toque em reproduzir para testar o volume. Para receber avisos com o site fechado, use o grupo Telegram configurado no motor.")
     event=(d.get("research") or {})
     event_at=event.get("event_at")
     event_age=age(event_at)
