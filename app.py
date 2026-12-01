@@ -220,11 +220,15 @@ def monitor(advanced):
             st.session_state["last_sound_event"]=event_at
             st.audio(alert_sound(),format="audio/wav",autoplay=True)
     profiles=event.get("experimental_profiles") or {}
-    if profiles:
-        with st.expander("Pesquisa paralela — somente simulação"):
-            for name,item in profiles.items():
-                st.write(f"{name.capitalize()}: {item['candidate']} · {item['confirmations']} confirmações · score {item['score']}/100")
-            st.caption("Perfis experimentais não substituem a estratégia principal e não são indicações de operação.")
+    st.subheader("Acompanhamento das três estratégias")
+    st.caption("Candidatos técnicos em pesquisa simulada; não são recomendações de operação.")
+    for name,item in (("Conservadora",{"candidate":candidate,"confirmations":confirmations}),("Equilibrada",profiles.get("equilibrado") or {}),("Exploratória",profiles.get("exploratorio") or {})):
+        signal=item.get("candidate")
+        label=signal if eligible and signal in ("CALL","PUT") else ("AGUARDAR" if eligible and signal=="AGUARDAR" else "Sem leitura atual")
+        st.write(f"**{name}: {label}**" + (f" · {item.get('confirmations',0)}/{required} confirmações" if eligible and signal in ("CALL","PUT") else ""))
+    if eligible and any(item.get("ready") for item in profiles.values()):
+        st.caption("Revalidação experimental: "+str(event.get("experimental_quote_state","Ainda não confirmada")))
+    st.caption("Um candidato pode ser rejeitado ou expirar. Apenas observações registradas aparecem no histórico abaixo.")
     for trial in event.get("experimental_events") or []:
         elapsed=age(trial.get("event_at"))
         if healthy and fresh and elapsed is not None and 0<=elapsed<=150:
@@ -233,6 +237,29 @@ def monitor(advanced):
             if sound and st.session_state.get("last_experimental_sound")!=key:
                 st.session_state["last_experimental_sound"]=key
                 st.audio(alert_sound(),format="audio/wav",autoplay=True)
+    st.subheader("Últimos sinais registrados em simulação")
+    st.caption("Histórico persistente das três estratégias. Horários de Brasília. Um sinal vencido não é uma entrada atual.")
+    try:
+        snapshot=performance_snapshot()
+        observations=snapshot["report"].get("recent_observations")
+        if observations is None:
+            st.info("Histórico detalhado aguardando atualização do banco.")
+        elif not observations:
+            st.info("Ainda não há observações simuladas registradas.")
+        else:
+            names={"technical-v2.1":"Conservadora","experimental-balanced-v1":"Equilibrada","experimental-exploratory-v1":"Exploratória"}
+            records=[]
+            now=pd.Timestamp.now(tz="UTC")
+            for item in observations:
+                entry=pd.Timestamp(item["entry_at"])
+                target=pd.Timestamp(item["target_at"])
+                status=item["status"]
+                phase=("Encerrada" if now>=target or status!="PENDENTE" else ("Agendada em simulação" if now<entry else "Simulação em avaliação"))
+                records.append({"Estratégia":names.get(item["strategy_version"],"Pesquisa"),"Direção":item["direction"],"Observado":entry.tz_convert("America/Sao_Paulo").strftime("%d/%m %H:%M"),"Expiração":str(item["expiration_minutes"])+"M","Fase":phase,"Resultado":status})
+            st.caption("Até 60 avaliações mais recentes, incluindo cada expiração separadamente. A coluna de horário indica a entrada simulada.")
+            st.dataframe(pd.DataFrame(records).rename(columns={"Observado":"Entrada simulada"}),hide_index=True,use_container_width=True)
+    except Exception:
+        st.warning("Histórico temporariamente indisponível. Não significa ausência de sinais.")
     st.subheader("Gráfico de mercado")
     frame=recent(d)
     if frame is not None:
@@ -305,7 +332,7 @@ def performance_card(expiry,w,l,draw,pending,rate,missing=None):
         st.caption(f"Pendentes: {pending}"+(f" · Sem dados: {missing}" if missing is not None else ""))
         if w+l<30: st.caption("Amostra pequena: não comprova eficácia nem rentabilidade.")
 
-@st.cache_data(ttl=30,show_spinner=False)
+@st.cache_data(ttl=5,show_spinner=False)
 def performance_snapshot():
     from historico import obter_cliente
     response = (obter_cliente().table("trader_performance_snapshot")
