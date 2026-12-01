@@ -25,7 +25,7 @@ from reliability import advance_confirmation, closed_five_minute, validate_ohlc,
 from quota_budget import DailyBudget, adaptive_scan_interval
 from research import create_trials, record_trials, settle_pending
 from shadow_research import observe_profiles, register_profiles
-from telegram_alerts import notify_research
+from telegram_alerts import notify_group_events, discover_group, group_configured, enabled as telegram_enabled, send_text
 
 
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -47,7 +47,8 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
 LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
-WORKER_REVISION = "2026-11-30-stream-quotes-v1"
+WORKER_REVISION = "2026-12-01-telegram-group-v1"
+_TELEGRAM_DISCOVERED = False
 STREAM_ENABLED = os.getenv("TWELVE_DATA_STREAM_ENABLED", "true").lower() == "true"
 _STREAM = None
 ADAPTIVE_SCAN_ENABLED = os.getenv("ADAPTIVE_SCAN_ENABLED", "true").lower() == "true"
@@ -290,6 +291,7 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
             return outcome
         data_1m = feed.get_candles(symbol=symbol, interval="1min", outputsize=250, max_age_seconds=150)
         research_details = {"enabled": RESEARCH_ENABLED}
+        telegram_events = []
         if RESEARCH_ENABLED:
             try:
                 research_details["settled"] = settle_pending("twelvedata", asset_key, data_1m)
@@ -318,7 +320,9 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                             research_details["recorded"] = bool(inserted)
                             if len(inserted) == 2:
                                 research_details["event_at"] = observed.isoformat()
-                                research_details["telegram"] = notify_research(rows, inserted)
+                                telegram_events.append({"asset":asset_key,"profile":"conservador",
+                                    "direction":outcome["signal"],"event_at":observed.isoformat(),
+                                    "entry_at":rows[0]["entry_at"]})
                     except Exception:
                         logger.exception("Falha ao registrar pesquisa; monitoramento continua.")
                         research_details["error"] = "Falha no registro da pesquisa."
@@ -355,6 +359,7 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                                                data_1m.index[-1], quote)
                     if events:
                         research_details["experimental_events"] = events
+                        telegram_events.extend(dict(item, asset=asset_key) for item in events)
                     research_details["experimental_quote_state"] = quote.get("state", "not_requested")
             except Exception:
                 logger.exception("Falha na pesquisa experimental; estratégia principal preservada.")
@@ -363,6 +368,9 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
             research_details["stream"] = _STREAM.snapshot()
         outcome["details"]["research"] = research_details
         _persist_state("twelvedata", outcome, data_1m)
+        if telegram_events:
+            delivery = notify_group_events(telegram_events)
+            logger.info("Telegram: %s; observações novas=%s.", delivery, len(telegram_events))
         return outcome
     except Exception as exc:
         logger.warning("%s: monitoramento indisponível: %s", asset_key, exc)
@@ -487,7 +495,7 @@ def run_cycle() -> Dict[str, int]:
 
 
 def main():
-    global LAST_SCHEDULED_INTERVAL_SECONDS, _STREAM
+    global LAST_SCHEDULED_INTERVAL_SECONDS, _STREAM, _TELEGRAM_DISCOVERED
     signal.signal(signal.SIGTERM, _stop_worker)
     signal.signal(signal.SIGINT, _stop_worker)
     logger.info("TRADER AI PRO monitor iniciado; fonte=%s intervalo=%ss modo=OBSERVAÇÃO", ACTIVE_PROVIDER, SCAN_INTERVAL_SECONDS)
@@ -500,8 +508,15 @@ def main():
         from quote_stream import QuoteStream
         _STREAM = QuoteStream(os.environ["TWELVE_DATA_API_KEY"], TWELVE_DATA_SYMBOLS[0])
         _STREAM.start()
+    if telegram_enabled() and group_configured() and os.getenv("TELEGRAM_TEST_ON_START","false").lower()=="true":
+        logger.info("Telegram teste: %s",send_text("🔔 TRADER AI PRO | Teste de notificação. Nenhuma operação realizada."))
     while RUNNING:
         started = time.monotonic()
+        if not _TELEGRAM_DISCOVERED and not group_configured():
+            found = discover_group()
+            if found:
+                logger.info("Telegram: grupo identificado; configure TELEGRAM_CHAT_ID=%s",found)
+                _TELEGRAM_DISCOVERED = True
         next_interval = SCAN_INTERVAL_SECONDS
         try:
             totals = run_cycle()
