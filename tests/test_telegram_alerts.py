@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch, Mock
 from datetime import datetime, timezone
-from telegram_alerts import notify_research, send_text
+from telegram_alerts import notify_research, send_text, notify_group_events, discover_group
 from research import create_trials
 
 class TelegramTests(unittest.TestCase):
@@ -26,3 +26,33 @@ class TelegramTests(unittest.TestCase):
             with self.assertLogs("telegram_alerts",level="WARNING") as log:
                 self.assertEqual(send_text("test",session),"unconfirmed")
             self.assertNotIn("secret",str(log.output))
+
+    def test_group_negative_id_and_sound(self):
+        session=Mock()
+        session.post.return_value.status_code=200
+        session.post.return_value.json.return_value={"ok":True}
+        with patch.dict(os.environ,{"TELEGRAM_BOT_TOKEN":"secret","TELEGRAM_CHAT_ID":"-100123456"}):
+            self.assertEqual(send_text("test",session),"sent")
+        payload=session.post.call_args.kwargs["json"]
+        self.assertEqual(payload["chat_id"],"-100123456")
+        self.assertFalse(payload["disable_notification"])
+
+    def test_group_batch_no_stale_alert_and_dedup(self):
+        now=datetime(2026,11,30,12,0,5,tzinfo=timezone.utc)
+        event={"asset":"FOREX:EURUSD","direction":"CALL","profile":"equilibrado",
+               "event_at":now.isoformat(),"entry_at":"2026-11-30T12:01:00+00:00"}
+        sender=Mock(return_value="sent")
+        with patch.dict(os.environ,{"TELEGRAM_ALERTS_ENABLED":"true"}):
+            self.assertEqual(notify_group_events([event,event,dict(event,profile="exploratorio")],now,sender),"sent")
+            self.assertEqual(notify_group_events([event],now.replace(minute=1),sender),"expired_or_empty")
+        sender.assert_called_once()
+        self.assertIn("Equilibrada, Exploratória",sender.call_args.args[0])
+
+    def test_explicit_group_pairing(self):
+        session=Mock()
+        session.post.return_value.status_code=200
+        session.post.return_value.json.return_value={"ok":True,"result":[
+            {"message":{"chat":{"type":"private","id":123},"text":"/vincular abcdefghijkl"}},
+            {"message":{"chat":{"type":"supergroup","id":-100123},"text":"/vincular@bot abcdefghijkl"}}]}
+        with patch.dict(os.environ,{"TELEGRAM_BOT_TOKEN":"secret","TELEGRAM_CHAT_ID":"","TELEGRAM_SETUP_CODE":"abcdefghijkl"}):
+            self.assertEqual(discover_group(session),"-100123")
