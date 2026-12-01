@@ -1,6 +1,8 @@
 """Optional Telegram notifications for newly persisted paper-research events."""
 import os
 import logging
+import re
+import hmac
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 import requests
@@ -13,12 +15,12 @@ def enabled():
 def send_text(message, session=None):
     token=os.getenv("TELEGRAM_BOT_TOKEN","").strip()
     chat=os.getenv("TELEGRAM_CHAT_ID","").strip()
-    if not token or not chat.isdigit():
+    if not token or not re.fullmatch(r"-?[1-9][0-9]*",chat):
         return "not_configured"
     http=session if session is not None else requests
     try:
         response=http.post("https://api.telegram.org/bot"+token+"/sendMessage",
-            json={"chat_id":chat,"text":message,"protect_content":True},timeout=(3,5),allow_redirects=False)
+            json={"chat_id":chat,"text":message,"protect_content":True,"disable_notification":False,"link_preview_options":{"is_disabled":True}},timeout=(3,5),allow_redirects=False)
         if response.status_code==200 and response.json().get("ok") is True:
             return "sent"
         logger.warning("Telegram não confirmou a entrega (HTTP %s).",response.status_code)
@@ -26,6 +28,81 @@ def send_text(message, session=None):
         # Never log a request exception: its URL can contain the bot token.
         logger.warning("Telegram: entrega não confirmada; monitoramento continua.")
     return "unconfirmed"
+
+def group_configured():
+    return bool(os.getenv("TELEGRAM_BOT_TOKEN","").strip() and re.fullmatch(r"-[1-9][0-9]*",os.getenv("TELEGRAM_CHAT_ID","").strip()))
+
+def discover_group(session=None):
+    """Explicit pairing command only. Never send or bind automatically."""
+    token=os.getenv("TELEGRAM_BOT_TOKEN","").strip()
+    code=os.getenv("TELEGRAM_SETUP_CODE","").strip()
+    if not token or len(code)<12 or os.getenv("TELEGRAM_CHAT_ID","").strip():
+        return None
+    http=session if session is not None else requests
+    try:
+        response=http.post("https://api.telegram.org/bot"+token+"/getUpdates",
+            json={"timeout":0,"limit":100,"allowed_updates":["message"]},timeout=(3,5),allow_redirects=False)
+        if response.status_code!=200:
+            return None
+        payload=response.json()
+        if payload.get("ok") is not True:
+            return None
+        matches=set()
+        for update in payload.get("result",[]):
+            msg=update.get("message") or {}
+            chat=msg.get("chat") or {}
+            parts=(msg.get("text") or "").split()
+            if chat.get("type") not in ("group","supergroup") or len(parts)!=2:
+                continue
+            if parts[0].split("@",1)[0]!="/vincular":
+                continue
+            if not hmac.compare_digest(parts[1].encode(),code.encode()):
+                continue
+            chat_id=str(chat.get("id",""))
+            if re.fullmatch(r"-[1-9][0-9]*",chat_id):
+                matches.add(chat_id)
+        return next(iter(matches)) if len(matches)==1 else None
+    except Exception:
+        logger.warning("Telegram: descoberta de grupo indisponível.")
+        return None
+
+PROFILE_NAMES={"conservador":"Conservadora","equilibrado":"Equilibrada","exploratorio":"Exploratória"}
+
+def notify_group_events(events, now=None, sender=None):
+    """One audible notification per scan, only for newly saved paper events."""
+    if not enabled():
+        return "disabled"
+    if sender is None and not group_configured():
+        return "not_configured"
+    current=now if now is not None else datetime.now(timezone.utc)
+    grouped={}
+    try:
+        for item in events:
+            observed=datetime.fromisoformat(item["event_at"].replace("Z","+00:00"))
+            entry=datetime.fromisoformat(item["entry_at"].replace("Z","+00:00"))
+            if not 0 <= (current-observed).total_seconds() <= 30 or current>=entry:
+                continue
+            if item["profile"] not in PROFILE_NAMES or item["direction"] not in ("CALL","PUT"):
+                continue
+            key=(item["asset"],item["direction"],entry)
+            grouped.setdefault(key,set()).add(PROFILE_NAMES[item["profile"]])
+        if not grouped:
+            return "expired_or_empty"
+        lines=["🔔 TRADER AI PRO | CENTRAL DE SINAIS","📊 Nova observação técnica — Pesquisa simulada",""]
+        for (asset,direction,entry),profiles in grouped.items():
+            local=entry.astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m · %H:%M:%S")
+            lines.extend([f"💱 Ativo: {asset.replace('FOREX:','')}",
+                f"📈 Direção observada: {direction}",
+                f"🧠 Estratégia: {', '.join(sorted(profiles))}",
+                f"🕒 Referência simulada: {local} (Brasília)",
+                "⏳ Avaliações: 1M e 5M",""])
+        lines.extend(["✅ Confirmado no provedor; não na corretora.",
+            "⚠️ Simulação, não recomendação de entrada real. Não reutilize após o horário.",
+            "🌐 https://trader-ai-pro-v2.streamlit.app/"])
+        return (sender if sender is not None else send_text)("\n".join(lines))
+    except Exception:
+        logger.warning("Telegram: alerta agrupado não processado.")
+        return "unconfirmed"
 
 def notify_research(rows, inserted, now=None, sender=None):
     if not enabled():
