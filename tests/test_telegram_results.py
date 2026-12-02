@@ -1,8 +1,8 @@
 import unittest
 from datetime import datetime,timezone,date
 from unittest.mock import Mock,patch
-from telegram_results import result_messages,daily_message
-from telegram_alerts import notify_group_events
+from telegram_results import result_messages,daily_message,send_result_reply,record_signal_receipt
+from telegram_alerts import notify_group_events,send_text
 
 class ResultTests(unittest.TestCase):
     def setUp(self):
@@ -39,3 +39,46 @@ class ResultTests(unittest.TestCase):
             notify_group_events([event],now,sender,pending={},receipt=receipt)
         receipt.assert_called_once()
         self.assertIn(receipt.call_args.args[0],sender.call_args.args[0])
+
+    def test_capture_and_reply_without_cross_group(self):
+        session=Mock()
+        session.post.return_value.status_code=200
+        session.post.return_value.json.return_value={"ok":True,"result":{"message_id":42,"chat":{"id":-100123}}}
+        receipt={}
+        with patch.dict("os.environ",{"TELEGRAM_BOT_TOKEN":"test","TELEGRAM_CHAT_ID":"-100123"}):
+            self.assertEqual(send_text("signal",session,capture=receipt),"sent")
+            self.assertEqual(receipt,{"message_id":42,"chat_id":"-100123"})
+            self.assertEqual(send_text("GREEN",session,reply_to=receipt),"sent")
+            payload=session.post.call_args.kwargs["json"]
+            self.assertEqual(payload["reply_parameters"],{"message_id":42,"allow_sending_without_reply":True})
+            self.assertEqual(payload["chat_id"],"-100123")
+            self.assertEqual(send_text("RED",session,reply_to={"message_id":42,"chat_id":"-100456"}),"wrong_group")
+            self.assertEqual(session.post.call_count,2)
+
+    def test_original_message_identity_persisted(self):
+        db=Mock()
+        link={"message_id":42,"chat_id":"-100123"}
+        record_signal_receipt("example","FOREX:EURUSD","CALL",self.entry,[("conservador",self.obs)],client=db,telegram_message=link)
+        self.assertEqual(db.table.return_value.upsert.call_args.args[0]["payload"]["telegram_message"],link)
+
+    def test_group_alert_passes_accepted_message_identity(self):
+        now=datetime.fromisoformat(self.obs)
+        event={"asset":"FOREX:EURUSD","direction":"CALL","profile":"conservador","event_at":self.obs,"entry_at":self.entry}
+        receipt=Mock()
+        def fake_send(message,*,capture):
+            capture.update({"message_id":42,"chat_id":"-100123"})
+            return "sent"
+        with patch.dict("os.environ",{"TELEGRAM_ALERTS_ENABLED":"true","TELEGRAM_BOT_TOKEN":"test","TELEGRAM_CHAT_ID":"-100123"}):
+            with patch("telegram_alerts.send_text",side_effect=fake_send):
+                self.assertEqual(notify_group_events([event],now,pending={},receipt=receipt),"sent")
+        self.assertEqual(receipt.call_args.kwargs["telegram_message"],{"message_id":42,"chat_id":"-100123"})
+
+    def test_results_reply_to_original_and_legacy_fallback(self):
+        link={"message_id":42,"chat_id":"-100123"}
+        with patch("telegram_results.send_text",return_value="sent") as sender:
+            for status in ("GREEN","RED","EMPATE","SEM DADOS"):
+                self.assertEqual(send_result_reply(status,dict(self.receipt,telegram_message=link)),"sent")
+                sender.assert_called_with(status,reply_to=link)
+            send_result_reply("GREEN",self.receipt)
+            self.assertIn("sem vínculo disponível",sender.call_args.args[0])
+            self.assertEqual(sender.call_args.kwargs,{})
