@@ -112,6 +112,52 @@ def notify_group_events(events, now=None, sender=None):
         logger.warning("Telegram: alerta agrupado não processado.")
         return "unconfirmed"
 
+# Process-local cooldown: previews never affect research or trade confirmation.
+_PREALERT_LAST = {}
+PREALERT_COOLDOWN_SECONDS = 300
+
+def notify_prealert(asset, candidates, confirmed, minimum, candle_closed_at,
+                    now=None, sender=None, state=None):
+    """Notify a first technical candidate, never a scheduled entry."""
+    if not enabled() or os.getenv("TELEGRAM_PREALERT_ENABLED","true").lower() != "true":
+        return "disabled"
+    if sender is None and not group_configured():
+        return "not_configured"
+    current = now if now is not None else datetime.now(timezone.utc)
+    cache = _PREALERT_LAST if state is None else state
+    try:
+        if not 0 <= (current-candle_closed_at).total_seconds() <= 150:
+            return "stale"
+        groups = {}
+        confirmed_directions = {item["direction"] for item in confirmed}
+        for profile, item in candidates.items():
+            direction = item.get("candidate")
+            if (profile not in PROFILE_NAMES or direction not in ("CALL","PUT")
+                    or direction in confirmed_directions
+                    or not 0 < int(item.get("confirmations",0)) < minimum):
+                continue
+            key = (asset,direction)
+            last = cache.get(key)
+            if last is not None and (current-last).total_seconds() < PREALERT_COOLDOWN_SECONDS:
+                continue
+            groups.setdefault(direction,set()).add(PROFILE_NAMES[profile])
+        if not groups:
+            return "no_preview"
+        valid_until = (current + timedelta(minutes=5)).astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m %H:%M:%S")
+        lines = ["🟡 TRADER AI PRO | PRÉ-ALERTA","Pesquisa/demo — candidato NÃO confirmado",
+                 f"💱 Ativo: {asset.replace('FOREX:','')}"]
+        for direction, profiles in sorted(groups.items()):
+            lines.extend([f"📈 Possível direção: {direction}",f"🧠 Perfis: {', '.join(sorted(profiles))}"])
+            cache[(asset,direction)] = current
+        lines.extend(["⏳ Aguardando confirmação técnica; sem horário de entrada definido.",
+                      f"🚫 Descarte este pré-alerta após {valid_until} (Brasília).",
+                      "⚠️ Apenas preparação para comparação em demo. Sem confirmação, nenhuma entrada.",
+                      "A confirmação pode não ocorrer. Não antecipe a operação."])
+        return (sender if sender is not None else send_text)("\n".join(lines))
+    except Exception:
+        logger.warning("Telegram: pré-alerta não processado.")
+        return "unconfirmed"
+
 def notify_research(rows, inserted, now=None, sender=None):
     if not enabled():
         return "disabled"
