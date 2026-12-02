@@ -46,7 +46,27 @@ class TelegramTests(unittest.TestCase):
             self.assertEqual(notify_group_events([event,event,dict(event,profile="exploratorio")],now,sender),"sent")
             self.assertEqual(notify_group_events([event],now.replace(minute=1),sender),"expired_or_empty")
         sender.assert_called_once()
-        self.assertIn("Equilibrada, Exploratória",sender.call_args.args[0])
+        message = sender.call_args.args[0]
+        self.assertIn("Equilibrada, Exploratória", message)
+        self.assertIn("Entrada estimada (demo): 30/11 · 09:01:00", message)
+        self.assertIn("Vencimento M1: 30/11 · 09:02:00", message)
+        self.assertIn("Vencimento M5: 30/11 · 09:06:00", message)
+        self.assertIn("após esse horário, descarte", message)
+        self.assertIn("sincronização com a IQ Option não verificada", message)
+
+    def test_group_minimum_lead_and_midnight_rollover(self):
+        now = datetime(2026,12,1,2,58,40,tzinfo=timezone.utc)
+        event = {"asset":"FOREX:EURUSD","direction":"PUT","profile":"conservador",
+                 "event_at":now.isoformat(),"entry_at":"2026-12-01T02:59:00+00:00"}
+        sender = Mock(return_value="sent")
+        with patch.dict(os.environ,{"TELEGRAM_ALERTS_ENABLED":"true"}):
+            self.assertEqual(notify_group_events([event], now.replace(second=51), sender), "expired_or_empty")
+            sender.assert_not_called()
+            self.assertEqual(notify_group_events([event], now.replace(second=50), sender), "sent")
+        message = sender.call_args.args[0]
+        self.assertIn("Entrada estimada (demo): 30/11 · 23:59:00", message)
+        self.assertIn("Vencimento M1: 01/12 · 00:00:00", message)
+        self.assertIn("Vencimento M5: 01/12 · 00:04:00", message)
 
     def test_explicit_group_pairing(self):
         session=Mock()
