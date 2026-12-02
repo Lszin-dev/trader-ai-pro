@@ -23,10 +23,11 @@ from monitor_state import salvar_estado_monitoramento
 from strategy import analyze_market
 from reliability import advance_confirmation, closed_five_minute, validate_ohlc, should_revalidate
 from quota_budget import DailyBudget, adaptive_scan_interval
+from quote_timing import wait_for_fresh_quote
 from research import create_trials, record_trials, settle_pending
 from shadow_research import observe_profiles, register_profiles
 from telegram_results import record_signal_receipt, poll_results_and_daily
-from telegram_alerts import expire_prealerts, notify_prealert, notify_group_events, discover_group, group_configured, enabled as telegram_enabled, send_text
+from telegram_alerts import note_prealert_status, expire_prealerts, notify_prealert, notify_group_events, discover_group, group_configured, enabled as telegram_enabled, send_text
 
 
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -48,7 +49,7 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
 LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
-WORKER_REVISION = "2026-12-02-telegram-results-v5"
+WORKER_REVISION = "2026-12-02-quote-synchronization-v6"
 _TELEGRAM_DISCOVERED = False
 STREAM_ENABLED = os.getenv("TWELVE_DATA_STREAM_ENABLED", "true").lower() == "true"
 _STREAM = None
@@ -290,8 +291,20 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
             outcome = {"asset": asset_key, "status": "observed", "signal": "AGUARDAR", "reason": "Orçamento diário de leituras atingido.", "details": {"quota_guard": True}}
             _persist_state("twelvedata", outcome)
             return outcome
+        # Align the next confirmation cycle to an actual fresh WebSocket quote.
+        # Wait before fetching candles so technical analysis is not reused after waiting.
+        alignment = {"state":"not_needed","wait_seconds":0}
+        relevant_states = [_CANDIDATE_STATE.get(asset_key)] + [
+            state for (asset, _), state in _SHADOW_STATES.items() if asset == asset_key]
+        pending = any(state and not state.get("revalidated") and int(state.get("count",0)) > 0
+                      for state in relevant_states)
+        if pending and _STREAM is not None and _STREAM.symbol == symbol.upper():
+            alignment = wait_for_fresh_quote(_STREAM,stop_requested=lambda:not RUNNING)
+            logger.info("Sincronização da confirmação: %s", alignment)
+        if not RUNNING:
+            return {"asset":asset_key,"status":"observed","signal":"AGUARDAR","reason":"Encerramento solicitado.","details":{}}
         data_1m = feed.get_candles(symbol=symbol, interval="1min", outputsize=250, max_age_seconds=150)
-        research_details = {"enabled": RESEARCH_ENABLED}
+        research_details = {"enabled": RESEARCH_ENABLED,"quote_alignment":alignment}
         telegram_events = []
         if RESEARCH_ENABLED:
             try:
@@ -308,7 +321,7 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
             if should_revalidate(_CANDIDATE_STATE.get(asset_key), advanced, MIN_CANDIDATE_CONFIRMATIONS):
                 revalidation = _revalidate_twelvedata(feed, symbol, asset_key)
                 outcome["details"]["provider_revalidation"] = revalidation
-                if revalidation.get("valid"):
+                if revalidation.get("valid") and not RESEARCH_ENABLED:
                     _CANDIDATE_STATE[asset_key]["revalidated"] = True
                 if revalidation.get("valid") and RESEARCH_ENABLED:
                     try:
@@ -320,6 +333,7 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                             inserted = record_trials(rows).data or []
                             research_details["recorded"] = bool(inserted)
                             if len(inserted) == 2:
+                                _CANDIDATE_STATE[asset_key]["revalidated"] = True
                                 research_details["event_at"] = observed.isoformat()
                                 telegram_events.append({"asset":asset_key,"profile":"conservador",
                                     "direction":outcome["signal"],"event_at":observed.isoformat(),
@@ -351,6 +365,14 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                 research_details["experimental_profiles"] = profiles
                 if any(item["ready"] for item in profiles.values()):
                     quote = outcome["details"].get("provider_revalidation") or {}
+                    # A persistent primary candidate is not a quote attempt for this cycle.
+                    if quote.get("state") == "persistent_candidate":
+                        quote = {}
+                    # Refresh from WebSocket if available; never reuse an expired quote.
+                    if _STREAM is not None and _STREAM.symbol == symbol.upper():
+                        fresh_quote = _STREAM.current()
+                        if fresh_quote is not None:
+                            quote = fresh_quote
                     # Separate experimental cooldown; main strategy keeps priority.
                     # Reserve headroom and avoid another request on a main quote attempt.
                     if not quote and ((_STREAM is not None and _STREAM.current() is not None) or
@@ -362,6 +384,7 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                         research_details["experimental_events"] = events
                         telegram_events.extend(dict(item, asset=asset_key) for item in events)
                     research_details["experimental_quote_state"] = quote.get("state", "not_requested")
+                    research_details["experimental_quote_reason"] = quote.get("reason")
             except Exception:
                 logger.exception("Falha na pesquisa experimental; estratégia principal preservada.")
                 research_details["experimental_error"] = "Falha na pesquisa paralela."
@@ -377,6 +400,9 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
         if RESEARCH_ENABLED:
             candidates = dict(research_details.get("experimental_profiles") or {})
             candidates["conservador"] = {"candidate": outcome["signal"], "confirmations": streak}
+            note_prealert_status(asset_key, candidates, MIN_CANDIDATE_CONFIRMATIONS,
+                                 outcome["details"].get("provider_revalidation") or {},
+                                 research_details.get("experimental_quote_state"))
             preview = notify_prealert(asset_key, candidates, telegram_events,
                                      MIN_CANDIDATE_CONFIRMATIONS,
                                      (data_1m.index[-1] + pd.Timedelta(minutes=1)).to_pydatetime())
