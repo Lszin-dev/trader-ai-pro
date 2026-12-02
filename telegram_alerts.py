@@ -4,6 +4,7 @@ import logging
 import re
 import hmac
 from uuid import uuid4
+from hashlib import sha256
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 import requests
@@ -70,7 +71,7 @@ def discover_group(session=None):
 PROFILE_NAMES={"conservador":"Conservadora","equilibrado":"Equilibrada","exploratorio":"Exploratória"}
 MIN_ALERT_LEAD_SECONDS = 10
 
-def notify_group_events(events, now=None, sender=None, pending=None):
+def notify_group_events(events, now=None, sender=None, pending=None, receipt=None):
     """One audible notification per scan, only for newly saved paper events."""
     if not enabled():
         return "disabled"
@@ -80,6 +81,8 @@ def notify_group_events(events, now=None, sender=None, pending=None):
     grouped={}
     previews = _PREALERT_PENDING if pending is None else pending
     linked = {}
+    members = {}
+    references = {}
     try:
         for item in events:
             observed=datetime.fromisoformat(item["event_at"].replace("Z","+00:00"))
@@ -91,6 +94,7 @@ def notify_group_events(events, now=None, sender=None, pending=None):
                 continue
             key=(item["asset"],item["direction"],entry)
             grouped.setdefault(key,set()).add(PROFILE_NAMES[item["profile"]])
+            members.setdefault(key,set()).add((item["profile"], observed.astimezone(timezone.utc).isoformat()))
             preview_key = (item["asset"], item["direction"])
             preview = previews.get(preview_key)
             if (preview and preview["created"] <= observed < preview["deadline"]
@@ -104,6 +108,11 @@ def notify_group_events(events, now=None, sender=None, pending=None):
             local = entry.astimezone(tz).strftime("%d/%m · %H:%M:%S")
             end_1m = (entry + timedelta(minutes=1)).astimezone(tz).strftime("%d/%m · %H:%M:%S")
             end_5m = (entry + timedelta(minutes=5)).astimezone(tz).strftime("%d/%m · %H:%M:%S")
+            key = (asset,direction,entry)
+            identity = repr((asset,direction,entry.astimezone(timezone.utc).isoformat(),sorted(members[key])))
+            reference = sha256(identity.encode()).hexdigest()[:20]
+            references[key] = reference
+            lines.append(f"🔎 Sinal: #{reference}")
             if (asset,direction,entry) in linked:
                 lines.append(f"🟢 Pré-alerta confirmado: #{linked[(asset,direction,entry)][1]}")
             lines.extend([f"💱 Ativo: {asset.replace('FOREX:','')}",
@@ -118,6 +127,13 @@ def notify_group_events(events, now=None, sender=None, pending=None):
             "⚠️ Somente pesquisa/demo. Horário estimado pelo provedor; sincronização com a IQ Option não verificada.",
             "🌐 https://trader-ai-pro-v2.streamlit.app/"])
         result = (sender if sender is not None else send_text)("\n".join(lines))
+        if result == "sent" and receipt is not None:
+            for key, reference in references.items():
+                try:
+                    asset,direction,entry = key
+                    receipt(reference, asset, direction, entry, sorted(members[key]))
+                except Exception:
+                    logger.warning("Telegram: comprovante de sinal não registrado; resultado não será anunciado.")
         if result in ("sent", "unconfirmed"):
             for preview_key, preview_id in linked.values():
                 preview = previews.get(preview_key)
