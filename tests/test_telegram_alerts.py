@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch, Mock
 from datetime import datetime, timezone
-from telegram_alerts import notify_research, send_text, notify_group_events, discover_group
+from telegram_alerts import notify_research, send_text, notify_group_events, discover_group, notify_prealert
 from research import create_trials
 
 class TelegramTests(unittest.TestCase):
@@ -76,3 +76,22 @@ class TelegramTests(unittest.TestCase):
             {"message":{"chat":{"type":"supergroup","id":-100123},"text":"/vincular@bot abcdefghijkl"}}]}
         with patch.dict(os.environ,{"TELEGRAM_BOT_TOKEN":"secret","TELEGRAM_CHAT_ID":"","TELEGRAM_SETUP_CODE":"abcdefghijkl"}):
             self.assertEqual(discover_group(session),"-100123")
+
+    def test_prealert_independent_and_cooldown(self):
+        now = datetime(2026,12,2,12,0,30,tzinfo=timezone.utc)
+        candle = now.replace(second=0)
+        candidates = {"conservador":{"candidate":"CALL","confirmations":1},
+                      "equilibrado":{"candidate":"CALL","confirmations":1},
+                      "exploratorio":{"candidate":"PUT","confirmations":2}}
+        sender = Mock(return_value="sent")
+        state = {}
+        with patch.dict(os.environ,{"TELEGRAM_ALERTS_ENABLED":"true","TELEGRAM_PREALERT_ENABLED":"true"}):
+            self.assertEqual(notify_prealert("FOREX:EURUSD",candidates,[{"direction":"CALL"}],2,candle,now,sender,state),"no_preview")
+            self.assertEqual(notify_prealert("FOREX:EURUSD",candidates,[],2,candle,now,sender,state),"sent")
+            self.assertEqual(notify_prealert("FOREX:EURUSD",candidates,[],2,candle,now,sender,state),"no_preview")
+            self.assertEqual(notify_prealert("FOREX:EURUSD",candidates,[],2,candle,now.replace(minute=4),sender,state),"stale")
+        sender.assert_called_once()
+        self.assertIn("Conservadora, Equilibrada",sender.call_args.args[0])
+        self.assertIn("sem horário de entrada definido",sender.call_args.args[0])
+        self.assertIn("09:05:30",sender.call_args.args[0])
+        self.assertNotIn("Possível direção: PUT",sender.call_args.args[0])
