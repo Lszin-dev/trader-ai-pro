@@ -25,6 +25,7 @@ from reliability import advance_confirmation, closed_five_minute, validate_ohlc,
 from quota_budget import DailyBudget, adaptive_scan_interval
 from research import create_trials, record_trials, settle_pending
 from shadow_research import observe_profiles, register_profiles
+from telegram_results import record_signal_receipt, poll_results_and_daily
 from telegram_alerts import expire_prealerts, notify_prealert, notify_group_events, discover_group, group_configured, enabled as telegram_enabled, send_text
 
 
@@ -47,7 +48,7 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
 LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
-WORKER_REVISION = "2026-12-02-telegram-lifecycle-v4"
+WORKER_REVISION = "2026-12-02-telegram-results-v5"
 _TELEGRAM_DISCOVERED = False
 STREAM_ENABLED = os.getenv("TWELVE_DATA_STREAM_ENABLED", "true").lower() == "true"
 _STREAM = None
@@ -369,7 +370,7 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
         outcome["details"]["research"] = research_details
         _persist_state("twelvedata", outcome, data_1m)
         if telegram_events:
-            delivery = notify_group_events(telegram_events)
+            delivery = notify_group_events(telegram_events, receipt=record_signal_receipt)
             logger.info("Telegram: %s; observações novas=%s.", delivery, len(telegram_events))
         # Preview is independent, after confirmed notifications and persistence.
         # No additional market requests or changes to research criteria.
@@ -533,6 +534,8 @@ def main():
         next_interval = SCAN_INTERVAL_SECONDS
         try:
             totals = run_cycle()
+            if RESEARCH_ENABLED and ACTIVE_PROVIDER == "twelvedata":
+                poll_results_and_daily()
             if (ACTIVE_PROVIDER == "twelvedata" and ADAPTIVE_SCAN_ENABLED
                     and not totals["errors"] and forex_market_status()["open"]):
                 pending = any(0 < int(state["count"]) < MIN_CANDIDATE_CONFIRMATIONS
