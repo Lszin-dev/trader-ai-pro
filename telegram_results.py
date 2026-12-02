@@ -48,13 +48,22 @@ def _rows(db, start, end):
         return q
     return list(_pages(query))
 
-def record_signal_receipt(reference, asset, direction, entry, members, client=None):
+def record_signal_receipt(reference, asset, direction, entry, members, client=None, telegram_message=None):
     """Only called after Telegram accepted the original notification."""
     db = client if client is not None else _client()
     payload = {"reference":reference,"asset":asset,"direction":direction,"entry":_iso(entry),
                "members":[[p,_iso(observed)] for p,observed in members]}
+    if telegram_message:
+        payload["telegram_message"] = dict(telegram_message)
     db.table(TABLE).upsert({"delivery_key":"signal:"+reference,"kind":"signal","state":"sent","payload":payload},
                           on_conflict="delivery_key",ignore_duplicates=True).execute()
+
+def send_result_reply(message, receipt):
+    """Reply to the original accepted alert; legacy receipts retain text reference."""
+    original=receipt.get("telegram_message")
+    if not original:
+        return send_text(message+"\n📎 Referência textual: mensagem original sem vínculo disponível.")
+    return send_text(message, reply_to=original)
 
 def _send_once(db,key,kind,message,sender):
     # Atomic unique-key claim before external side effect. No replay after ambiguous delivery.
@@ -128,6 +137,7 @@ def poll_results_and_daily(now=None,client=None,sender=None):
     try:
         current=now if now is not None else datetime.now(timezone.utc)
         db=client if client is not None else _client()
+        result_sender=sender
         sender=sender if sender is not None else send_text
         start=current-timedelta(days=2)
         receipts=list(_pages(lambda: db.table(TABLE).select("delivery_key,payload").eq("kind","signal").eq("state","sent").gte("created_at",_iso(start)).order("delivery_key")))
@@ -141,7 +151,8 @@ def poll_results_and_daily(now=None,client=None,sender=None):
                     for expiry,message in result_messages(receipt,rows):
                         key=f"result:{receipt['reference']}:{expiry}"
                         if key not in attempted:
-                            logger.info("Telegram resultado: %s",_send_once(db,key,"result",message,sender))
+                            deliver=result_sender if result_sender is not None else (lambda text, original=receipt: send_result_reply(text,original))
+                            logger.info("Telegram resultado: %s",_send_once(db,key,"result",message,deliver))
         local=current.astimezone(TZ)
         day=local.date()-timedelta(days=1)
         if (os.getenv("TELEGRAM_DAILY_ENABLED","true").lower()=="true" and day>=FIRST_REPORT_DAY
