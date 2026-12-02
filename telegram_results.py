@@ -1,0 +1,160 @@
+"""Persistent, at-most-once Telegram outcome announcements; paper research only."""
+import logging
+import os
+import time
+from collections import Counter, defaultdict
+from datetime import datetime, timezone, timedelta, date, time as clock
+from zoneinfo import ZoneInfo
+from telegram_alerts import enabled, group_configured, send_text, PROFILE_NAMES
+
+logger = logging.getLogger(__name__)
+TABLE = "telegram_delivery_v1"
+TZ = ZoneInfo("America/Sao_Paulo")
+VERSIONS = {"conservador":"technical-v2.1","equilibrado":"experimental-balanced-v1",
+            "exploratorio":"experimental-exploratory-v1"}
+STATUS = {"ACERTO":"🟢 GREEN (ACERTO)", "ERRO":"🔴 RED (ERRO)", "EMPATE":"⚪ EMPATE", "SEM_DADOS":"⚠️ SEM DADOS"}
+FIRST_REPORT_DAY = date(2026,12,2)
+_LAST_POLL = None
+_DAILY_HANDLED = set()
+
+def _client():
+    from historico import obter_cliente
+    return obter_cliente()
+
+def _iso(value):
+    stamp = datetime.fromisoformat(value.replace("Z","+00:00")) if isinstance(value,str) else value
+    if stamp.tzinfo is None:
+        raise ValueError("Timestamp sem fuso")
+    return stamp.astimezone(timezone.utc).isoformat()
+
+def _local(value):
+    return datetime.fromisoformat(_iso(value)).astimezone(TZ).strftime("%d/%m %H:%M:%S")
+
+def _pages(make_query):
+    offset = 0
+    while True:
+        rows = make_query().range(offset,offset+499).execute().data or []
+        yield from rows
+        if len(rows) < 500:
+            return
+        offset += len(rows)
+
+def _rows(db, start, end):
+    def query():
+        q = (db.table("pesquisa_sinais").select("provider,ativo,strategy_version,candle_time,observed_at,direction,expiration_minutes,entry_at,target_at,status,entry_price,final_price")
+             .eq("provider","twelvedata").gte("observed_at",_iso(start)).lt("observed_at",_iso(end)))
+        for key in ("provider","ativo","strategy_version","candle_time","expiration_minutes"):
+            q = q.order(key)
+        return q
+    return list(_pages(query))
+
+def record_signal_receipt(reference, asset, direction, entry, members, client=None):
+    """Only called after Telegram accepted the original notification."""
+    db = client if client is not None else _client()
+    payload = {"reference":reference,"asset":asset,"direction":direction,"entry":_iso(entry),
+               "members":[[p,_iso(observed)] for p,observed in members]}
+    db.table(TABLE).upsert({"delivery_key":"signal:"+reference,"kind":"signal","state":"sent","payload":payload},
+                          on_conflict="delivery_key",ignore_duplicates=True).execute()
+
+def _send_once(db,key,kind,message,sender):
+    # Atomic unique-key claim before external side effect. No replay after ambiguous delivery.
+    claimed = db.table(TABLE).upsert({"delivery_key":key,"kind":kind,"state":"attempted"},
+                                    on_conflict="delivery_key",ignore_duplicates=True).execute().data or []
+    if not claimed:
+        return "duplicate"
+    outcome = sender(message)
+    db.table(TABLE).update({"state":"sent" if outcome=="sent" else "unconfirmed"}).eq("delivery_key",key).execute()
+    return outcome
+
+def result_messages(receipt, rows):
+    """Return a message only when all exact advertised profile observations resolve."""
+    index = defaultdict(list)
+    for row in rows:
+        if row["provider"] != "twelvedata":
+            continue
+        index[(row["ativo"],row["direction"],_iso(row["entry_at"]),row["strategy_version"],
+               _iso(row["observed_at"]),row["expiration_minutes"])].append(row)
+    for expiry in (1,5):
+        matched = []
+        for profile, observed in receipt["members"]:
+            key = (receipt["asset"],receipt["direction"],_iso(receipt["entry"]),VERSIONS[profile],_iso(observed),expiry)
+            found = index.get(key,[])
+            if len(found)!=1 or found[0]["status"] not in STATUS:
+                break
+            matched.append((profile,found[0]))
+        else:
+            if not matched:
+                continue
+            statuses = {r["status"] for _,r in matched}
+            title = STATUS[next(iter(statuses))] if len(statuses)==1 else "📊 RESULTADOS POR PERFIL"
+            lines = [f"TRADER AI PRO | {title}",f"🔎 Sinal: #{receipt['reference']}",
+                     f"💱 {receipt['asset'].replace('FOREX:','')} | {receipt['direction']} | M{expiry}",
+                     f"🕒 Entrada: {_local(receipt['entry'])} (Brasília)",
+                     f"⌛ Vencimento: {_local(matched[0][1]['target_at'])}"]
+            for profile,row in matched:
+                lines.append(f"{PROFILE_NAMES[profile]}: {STATUS[row['status']]}")
+                if row["status"]!="SEM_DADOS":
+                    lines.append(f"Preço de referência: {row['entry_price']} → {row['final_price']}")
+            lines.append("Pesquisa simulada pela Twelve Data; não comprova resultado ou execução na corretora.")
+            yield expiry,"\n".join(lines)
+
+def daily_message(day,rows):
+    counts = Counter(r["status"] for r in rows)
+    decisive = counts["ACERTO"]+counts["ERRO"]
+    rate = f"{100*counts['ACERTO']/decisive:.1f}%" if decisive else "N/D"
+    unique = len({(r["ativo"],r["direction"],_iso(r["entry_at"])) for r in rows})
+    lines = ["📊 TRADER AI PRO | RELATÓRIO DIÁRIO",f"📅 {day:%d/%m/%Y} — Brasília",
+             f"Oportunidades distintas: {unique} | Avaliações M1/M5: {len(rows)}",
+             f"GREEN: {counts['ACERTO']} | RED: {counts['ERRO']} | EMPATE: {counts['EMPATE']}",
+             f"Pendentes: {counts['PENDENTE']} | Sem dados: {counts['SEM_DADOS']}",
+             f"Assertividade simulada (acertos / decisões): {rate}"]
+    reverse = {v:PROFILE_NAMES[k] for k,v in VERSIONS.items()}
+    buckets = defaultdict(Counter)
+    for r in rows:
+        buckets[(r["ativo"],reverse.get(r["strategy_version"],"Outro perfil"),r["expiration_minutes"])][r["status"]]+=1
+    for (asset,profile,expiry),c in sorted(buckets.items()):
+        lines.append(f"{asset.replace('FOREX:','')} | {profile} M{expiry}: {c['ACERTO']}A / {c['ERRO']}E / {c['EMPATE']} empate / {c['PENDENTE']} pend. / {c['SEM_DADOS']} s/d")
+    lines.append("Todas as avaliações registradas, inclusive sinais sem alerta entregue. Perfis e prazos podem compartilhar a mesma oportunidade. Não representa lucro nem resultado da corretora.")
+    return "\n".join(lines)
+
+def poll_results_and_daily(now=None,client=None,sender=None):
+    global _LAST_POLL
+    if not enabled() or os.getenv("TELEGRAM_RESULTS_ENABLED","true").lower()!="true" or (sender is None and not group_configured()):
+        return
+    monotonic = time.monotonic()
+    if _LAST_POLL is not None and monotonic-_LAST_POLL<60:
+        return
+    _LAST_POLL=monotonic
+    try:
+        current=now if now is not None else datetime.now(timezone.utc)
+        db=client if client is not None else _client()
+        sender=sender if sender is not None else send_text
+        start=current-timedelta(days=2)
+        receipts=list(_pages(lambda: db.table(TABLE).select("delivery_key,payload").eq("kind","signal").eq("state","sent").gte("created_at",_iso(start)).order("delivery_key")))
+        if receipts:
+            attempted={r["delivery_key"] for r in _pages(lambda: db.table(TABLE).select("delivery_key").eq("kind","result").gte("created_at",_iso(start)).order("delivery_key"))}
+            remaining=[r["payload"] for r in receipts if any(f"result:{r['payload']['reference']}:{e}" not in attempted for e in (1,5))]
+            if remaining:
+                earliest=min(datetime.fromisoformat(_iso(o)) for r in remaining for _,o in r["members"])
+                rows=_rows(db,earliest,current+timedelta(seconds=1))
+                for receipt in remaining:
+                    for expiry,message in result_messages(receipt,rows):
+                        key=f"result:{receipt['reference']}:{expiry}"
+                        if key not in attempted:
+                            logger.info("Telegram resultado: %s",_send_once(db,key,"result",message,sender))
+        local=current.astimezone(TZ)
+        day=local.date()-timedelta(days=1)
+        if (os.getenv("TELEGRAM_DAILY_ENABLED","true").lower()=="true" and day>=FIRST_REPORT_DAY
+                and (local.hour>0 or local.minute>=20) and day not in _DAILY_HANDLED):
+            key="daily:"+day.isoformat()
+            existing=db.table(TABLE).select("delivery_key").eq("delivery_key",key).limit(1).execute().data or []
+            if not existing:
+                begin=datetime.combine(day,clock.min,TZ)
+                rows=_rows(db,begin,begin+timedelta(days=1))
+                if rows:
+                    logger.info("Telegram relatório diário: %s",_send_once(db,key,"daily",daily_message(day,rows),sender))
+            _DAILY_HANDLED.clear()
+            _DAILY_HANDLED.add(day)
+    except Exception:
+        # Avoid leaking database credentials or chat token; never interrupt market monitoring.
+        logger.warning("Telegram: processamento de resultados/relatório indisponível.")
