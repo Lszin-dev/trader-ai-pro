@@ -25,7 +25,7 @@ from reliability import advance_confirmation, closed_five_minute, validate_ohlc,
 from quota_budget import DailyBudget, adaptive_scan_interval
 from research import create_trials, record_trials, settle_pending
 from shadow_research import observe_profiles, register_profiles
-from telegram_alerts import notify_prealert, notify_group_events, discover_group, group_configured, enabled as telegram_enabled, send_text
+from telegram_alerts import expire_prealerts, notify_prealert, notify_group_events, discover_group, group_configured, enabled as telegram_enabled, send_text
 
 
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -47,7 +47,7 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
 LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
-WORKER_REVISION = "2026-12-02-telegram-prealert-v3"
+WORKER_REVISION = "2026-12-02-telegram-lifecycle-v4"
 _TELEGRAM_DISCOVERED = False
 STREAM_ENABLED = os.getenv("TWELVE_DATA_STREAM_ENABLED", "true").lower() == "true"
 _STREAM = None
@@ -521,6 +521,9 @@ def main():
     if telegram_enabled() and group_configured() and os.getenv("TELEGRAM_TEST_ON_START","false").lower()=="true":
         logger.info("Telegram teste: %s",send_text("🔔 TRADER AI PRO | Teste de notificação. Nenhuma operação realizada."))
     while RUNNING:
+        expiry = expire_prealerts()
+        if expiry not in ("no_expired","disabled_or_unconfigured"):
+            logger.info("Telegram encerramento: %s", expiry)
         started = time.monotonic()
         if not _TELEGRAM_DISCOVERED and not group_configured():
             found = discover_group()
@@ -549,6 +552,9 @@ def main():
         for _ in range(wait_seconds):
             if not RUNNING:
                 break
+            expiry = expire_prealerts()
+            if expiry not in ("no_expired","disabled_or_unconfigured"):
+                logger.info("Telegram encerramento: %s", expiry)
             time.sleep(1)
     if _STREAM is not None:
         _STREAM.stop()
