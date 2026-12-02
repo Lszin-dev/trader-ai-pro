@@ -25,7 +25,7 @@ from reliability import advance_confirmation, closed_five_minute, validate_ohlc,
 from quota_budget import DailyBudget, adaptive_scan_interval
 from research import create_trials, record_trials, settle_pending
 from shadow_research import observe_profiles, register_profiles
-from telegram_alerts import notify_group_events, discover_group, group_configured, enabled as telegram_enabled, send_text
+from telegram_alerts import notify_prealert, notify_group_events, discover_group, group_configured, enabled as telegram_enabled, send_text
 
 
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -47,7 +47,7 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
 LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
-WORKER_REVISION = "2026-12-02-telegram-entry-timing-v2"
+WORKER_REVISION = "2026-12-02-telegram-prealert-v3"
 _TELEGRAM_DISCOVERED = False
 STREAM_ENABLED = os.getenv("TWELVE_DATA_STREAM_ENABLED", "true").lower() == "true"
 _STREAM = None
@@ -371,6 +371,16 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
         if telegram_events:
             delivery = notify_group_events(telegram_events)
             logger.info("Telegram: %s; observações novas=%s.", delivery, len(telegram_events))
+        # Preview is independent, after confirmed notifications and persistence.
+        # No additional market requests or changes to research criteria.
+        if RESEARCH_ENABLED:
+            candidates = dict(research_details.get("experimental_profiles") or {})
+            candidates["conservador"] = {"candidate": outcome["signal"], "confirmations": streak}
+            preview = notify_prealert(asset_key, candidates, telegram_events,
+                                     MIN_CANDIDATE_CONFIRMATIONS,
+                                     (data_1m.index[-1] + pd.Timedelta(minutes=1)).to_pydatetime())
+            if preview not in ("no_preview","disabled"):
+                logger.info("Telegram pré-alerta: %s", preview)
         return outcome
     except Exception as exc:
         logger.warning("%s: monitoramento indisponível: %s", asset_key, exc)
