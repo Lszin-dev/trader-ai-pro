@@ -207,6 +207,20 @@ def notify_prealert(asset, candidates, confirmed, minimum, candle_closed_at,
         logger.warning("Telegram: pré-alerta não processado.")
         return "unconfirmed"
 
+def note_prealert_status(asset, candidates, minimum, primary_quote, experimental_state, pending=None):
+    """Record why a displayed preview is still awaiting a final announcement."""
+    previews = _PREALERT_PENDING if pending is None else pending
+    for (preview_asset,direction), preview in list(previews.items()):
+        if preview_asset != asset:
+            continue
+        for profile in preview["profiles"]:
+            item = candidates.get(profile) or {}
+            if item.get("candidate") != direction or int(item.get("confirmations",0)) < minimum:
+                continue
+            state = primary_quote.get("state") if profile == "conservador" else experimental_state
+            if state in ("failed","cooldown","quota_guard","not_requested"):
+                preview["blocked_quote"] = True
+
 def expire_prealerts(now=None, sender=None, pending=None):
     """Close expired previews even while market scans are waiting or paused."""
     if not enabled() or (sender is None and not group_configured()):
@@ -220,7 +234,9 @@ def expire_prealerts(now=None, sender=None, pending=None):
         lines = ["🔴 TRADER AI PRO | PRÉ-ALERTA ENCERRADO","Pesquisa/demo"]
         for (asset,direction), preview in expired:
             lines.extend([f"🔎 Referência: #{preview['id']}",f"💱 Ativo: {asset.replace('FOREX:','')} | {direction}",
-                "⚠️ Confirmação do envio final incerta; oportunidade encerrada." if preview.get("delivery_uncertain") else "❌ Cancelado: prazo de confirmação comunicada expirou.",
+                ("⚠️ Confirmação do envio final incerta; oportunidade encerrada." if preview.get("delivery_uncertain") else
+                 "❌ Cancelado: chegou à confirmação técnica, mas faltou cotação recente e válida." if preview.get("blocked_quote") else
+                 "❌ Cancelado: prazo de confirmação comunicada expirou."),
                 "🚫 Descarte o pré-alerta. Não realize entrada com base nele."])
         # At-most-once attempt: avoid repeated messages after ambiguous API delivery.
         for key,_ in expired:
