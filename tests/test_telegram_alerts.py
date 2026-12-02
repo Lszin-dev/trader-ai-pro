@@ -1,8 +1,8 @@
 import os
 import unittest
 from unittest.mock import patch, Mock
-from datetime import datetime, timezone
-from telegram_alerts import notify_research, send_text, notify_group_events, discover_group, notify_prealert
+from datetime import datetime, timezone, timedelta
+from telegram_alerts import notify_research, send_text, notify_group_events, discover_group, notify_prealert, expire_prealerts
 from research import create_trials
 
 class TelegramTests(unittest.TestCase):
@@ -86,7 +86,7 @@ class TelegramTests(unittest.TestCase):
         sender = Mock(return_value="sent")
         state = {}
         with patch.dict(os.environ,{"TELEGRAM_ALERTS_ENABLED":"true","TELEGRAM_PREALERT_ENABLED":"true"}):
-            self.assertEqual(notify_prealert("FOREX:EURUSD",candidates,[{"direction":"CALL"}],2,candle,now,sender,state),"no_preview")
+            self.assertEqual(notify_prealert("FOREX:EURUSD",candidates,[{"direction":"CALL"}],2,candle,now,sender,state,pending={}),"no_preview")
             self.assertEqual(notify_prealert("FOREX:EURUSD",candidates,[],2,candle,now,sender,state),"sent")
             self.assertEqual(notify_prealert("FOREX:EURUSD",candidates,[],2,candle,now,sender,state),"no_preview")
             self.assertEqual(notify_prealert("FOREX:EURUSD",candidates,[],2,candle,now.replace(minute=4),sender,state),"stale")
@@ -95,3 +95,30 @@ class TelegramTests(unittest.TestCase):
         self.assertIn("sem horário de entrada definido",sender.call_args.args[0])
         self.assertIn("09:05:30",sender.call_args.args[0])
         self.assertNotIn("Possível direção: PUT",sender.call_args.args[0])
+
+    def test_preview_lifecycle_confirm_or_expire(self):
+        now = datetime(2026,12,2,12,0,30,tzinfo=timezone.utc)
+        candle = now.replace(second=0)
+        candidates = {"conservador":{"candidate":"CALL","confirmations":1}}
+        sender = Mock(return_value="sent")
+        pending, state = {}, {}
+        with patch.dict(os.environ,{"TELEGRAM_ALERTS_ENABLED":"true","TELEGRAM_PREALERT_ENABLED":"true"}):
+            self.assertEqual(notify_prealert("FOREX:EURUSD",candidates,[],2,candle,now,sender,state,pending),"sent")
+            key = ("FOREX:EURUSD","CALL")
+            ident = pending[key]["id"]
+            self.assertIn(ident,sender.call_args.args[0])
+            observed = now + timedelta(minutes=2)
+            event = {"asset":key[0],"direction":key[1],"profile":"conservador",
+                     "event_at":observed.isoformat(),"entry_at":"2026-12-02T12:03:00+00:00"}
+            self.assertEqual(notify_group_events([event],observed,sender,pending),"sent")
+            self.assertIn("Pré-alerta confirmado: #"+ident,sender.call_args.args[0])
+            self.assertEqual(expire_prealerts(now+timedelta(minutes=5),sender,pending),"no_expired")
+            later = now + timedelta(minutes=6)
+            self.assertEqual(notify_prealert(key[0],candidates,[],2,later.replace(second=0),later,sender,state,pending),"sent")
+            ident2 = pending[key]["id"]
+            self.assertEqual(expire_prealerts(later+timedelta(seconds=299),sender,pending),"no_expired")
+            self.assertEqual(expire_prealerts(later+timedelta(seconds=300),sender,pending),"sent")
+            self.assertIn(ident2,sender.call_args.args[0])
+            self.assertIn("Cancelado",sender.call_args.args[0])
+            self.assertEqual(expire_prealerts(later+timedelta(seconds=301),sender,pending),"no_expired")
+        self.assertEqual(sender.call_count,4)
