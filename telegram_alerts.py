@@ -14,16 +14,33 @@ logger = logging.getLogger(__name__)
 def enabled():
     return os.getenv("TELEGRAM_ALERTS_ENABLED","false").lower()=="true"
 
-def send_text(message, session=None):
+def send_text(message, session=None, *, capture=None, reply_to=None):
     token=os.getenv("TELEGRAM_BOT_TOKEN","").strip()
     chat=os.getenv("TELEGRAM_CHAT_ID","").strip()
     if not token or not re.fullmatch(r"-?[1-9][0-9]*",chat):
         return "not_configured"
     http=session if session is not None else requests
+    if capture is not None:
+        capture.clear()
     try:
+        payload={"chat_id":chat,"text":message,"protect_content":True,"disable_notification":False,"link_preview_options":{"is_disabled":True}}
+        if reply_to is not None:
+            if str(reply_to.get("chat_id")) != chat:
+                return "wrong_group"
+            message_id=reply_to.get("message_id")
+            if type(message_id) is not int or message_id <= 0:
+                return "invalid_reply"
+            payload["reply_parameters"]={"message_id":message_id,"allow_sending_without_reply":True}
         response=http.post("https://api.telegram.org/bot"+token+"/sendMessage",
-            json={"chat_id":chat,"text":message,"protect_content":True,"disable_notification":False,"link_preview_options":{"is_disabled":True}},timeout=(3,5),allow_redirects=False)
-        if response.status_code==200 and response.json().get("ok") is True:
+            json=payload,timeout=(3,5),allow_redirects=False)
+        data=response.json() if response.status_code==200 else {}
+        if data.get("ok") is True:
+            result=data.get("result") or {}
+            if capture is not None and isinstance(result,dict):
+                ident=result.get("message_id")
+                actual_chat=result.get("chat") or {}
+                if type(ident) is int and ident>0 and isinstance(actual_chat,dict) and str(actual_chat.get("id"))==chat:
+                    capture.update({"message_id":ident,"chat_id":chat})
             return "sent"
         logger.warning("Telegram não confirmou a entrega (HTTP %s).",response.status_code)
     except Exception:
@@ -126,12 +143,16 @@ def notify_group_events(events, now=None, sender=None, pending=None, receipt=Non
         lines.extend(["✅ Confirmado no provedor; não na corretora.",
             "⚠️ Somente pesquisa/demo. Horário estimado pelo provedor; sincronização com a IQ Option não verificada.",
             "🌐 https://trader-ai-pro-v2.streamlit.app/"])
-        result = (sender if sender is not None else send_text)("\n".join(lines))
+        telegram_message = {}
+        result = sender("\n".join(lines)) if sender is not None else send_text("\n".join(lines), capture=telegram_message)
         if result == "sent" and receipt is not None:
             for key, reference in references.items():
                 try:
                     asset,direction,entry = key
-                    receipt(reference, asset, direction, entry, sorted(members[key]))
+                    if telegram_message:
+                        receipt(reference, asset, direction, entry, sorted(members[key]), telegram_message=telegram_message)
+                    else:
+                        receipt(reference, asset, direction, entry, sorted(members[key]))
                 except Exception:
                     logger.warning("Telegram: comprovante de sinal não registrado; resultado não será anunciado.")
         if result in ("sent", "unconfirmed"):
