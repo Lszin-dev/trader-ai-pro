@@ -3,7 +3,7 @@ import os
 import logging
 import re
 import hmac
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 import requests
 
@@ -67,6 +67,7 @@ def discover_group(session=None):
         return None
 
 PROFILE_NAMES={"conservador":"Conservadora","equilibrado":"Equilibrada","exploratorio":"Exploratória"}
+MIN_ALERT_LEAD_SECONDS = 10
 
 def notify_group_events(events, now=None, sender=None):
     """One audible notification per scan, only for newly saved paper events."""
@@ -80,7 +81,8 @@ def notify_group_events(events, now=None, sender=None):
         for item in events:
             observed=datetime.fromisoformat(item["event_at"].replace("Z","+00:00"))
             entry=datetime.fromisoformat(item["entry_at"].replace("Z","+00:00"))
-            if not 0 <= (current-observed).total_seconds() <= 30 or current>=entry:
+            if (not 0 <= (current-observed).total_seconds() <= 30
+                    or (entry-current).total_seconds() < MIN_ALERT_LEAD_SECONDS):
                 continue
             if item["profile"] not in PROFILE_NAMES or item["direction"] not in ("CALL","PUT"):
                 continue
@@ -90,14 +92,20 @@ def notify_group_events(events, now=None, sender=None):
             return "expired_or_empty"
         lines=["🔔 TRADER AI PRO | CENTRAL DE SINAIS","📊 Nova observação técnica — Pesquisa simulada",""]
         for (asset,direction,entry),profiles in grouped.items():
-            local=entry.astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m · %H:%M:%S")
+            tz = ZoneInfo("America/Sao_Paulo")
+            local = entry.astimezone(tz).strftime("%d/%m · %H:%M:%S")
+            end_1m = (entry + timedelta(minutes=1)).astimezone(tz).strftime("%d/%m · %H:%M:%S")
+            end_5m = (entry + timedelta(minutes=5)).astimezone(tz).strftime("%d/%m · %H:%M:%S")
             lines.extend([f"💱 Ativo: {asset.replace('FOREX:','')}",
                 f"📈 Direção observada: {direction}",
                 f"🧠 Estratégia: {', '.join(sorted(profiles))}",
-                f"🕒 Referência simulada: {local} (Brasília)",
-                "⏳ Avaliações: 1M e 5M",""])
+                f"🕒 Entrada estimada (demo): {local}",
+                f"⌛ Vencimento M1: {end_1m}",
+                f"⌛ Vencimento M5: {end_5m}",
+                "🚫 Entrada válida somente na abertura indicada; após esse horário, descarte.",
+                "🇧🇷 Horários de Brasília",""])
         lines.extend(["✅ Confirmado no provedor; não na corretora.",
-            "⚠️ Simulação, não recomendação de entrada real. Não reutilize após o horário.",
+            "⚠️ Somente pesquisa/demo. Horário estimado pelo provedor; sincronização com a IQ Option não verificada.",
             "🌐 https://trader-ai-pro-v2.streamlit.app/"])
         return (sender if sender is not None else send_text)("\n".join(lines))
     except Exception:
