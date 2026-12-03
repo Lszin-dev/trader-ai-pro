@@ -189,7 +189,7 @@ def notify_group_events(events, now=None, sender=None, pending=None, receipt=Non
             local = entry.astimezone(tz).strftime("%d/%m · %H:%M:%S")
             end_1m = (entry + timedelta(minutes=1)).astimezone(tz).strftime("%d/%m · %H:%M:%S")
             end_5m = (entry + timedelta(minutes=5)).astimezone(tz).strftime("%d/%m · %H:%M:%S")
-            lines = ["✅ TRADER AI PRO | SINAL CONFIRMADO","━━━━━━━━━━━━━━","📊 Pesquisa simulada • Forex", "",
+            lines = ["🔎 TRADER AI PRO | OBSERVAÇÃO CONFIRMADA","━━━━━━━━━━━━━━","⚠️ IQ Option: NÃO VALIDADA","📊 Pesquisa simulada • Forex", "",
                      f"💱 Ativo: {asset.replace('FOREX:','')}", f"{'📈' if direction == 'CALL' else '📉'} Direção observada: {direction}",
                      f"🧠 Estratégia: {', '.join(profiles)}", "", f"🔎 Sinal: #{reference}"]
             if linked:
@@ -201,8 +201,8 @@ def notify_group_events(events, now=None, sender=None, pending=None, receipt=Non
             lines.extend(["", "🕒 HORÁRIOS • BRASÍLIA",
                 f"🕒 Entrada estimada (demo): {local}",
                 f"⌛ Vencimento M1: {end_1m}", f"⌛ Vencimento M5: {end_5m}", "",
-                "🚫 Entrada válida somente na abertura indicada; após esse horário, descarte.",
-                "✅ Confirmado no provedor; não na corretora.",
+                "🚫 Horário de referência da pesquisa; após esse horário, descarte a observação.",
+                "Confirmação técnica somente na Twelve Data; não é confirmação na corretora.",
                 "⚠️ Somente pesquisa/demo; sincronização com a IQ Option não verificada.",
                 "🌐 https://trader-ai-pro-v2.streamlit.app/"])
             telegram_message = {}
