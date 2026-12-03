@@ -3,6 +3,7 @@ import os
 import logging
 import re
 import hmac
+from html import escape
 from uuid import uuid4
 from hashlib import sha256
 from datetime import datetime, timezone, timedelta
@@ -14,6 +15,40 @@ logger = logging.getLogger(__name__)
 def enabled():
     return os.getenv("TELEGRAM_ALERTS_ENABLED","false").lower()=="true"
 
+def format_telegram_html(message):
+    """Only trusted markup is generated here; escape every dynamic value."""
+    lines = message.splitlines()
+    if not lines or "TRADER AI PRO |" not in lines[0]:
+        return escape(message, quote=False)
+    output = []
+    labels = (
+        "Ativo", "Direção observada", "Possível direção", "Estratégia", "Perfis",
+        "Sinal", "Referência", "Pré-alerta confirmado", "Entrada estimada (demo)",
+        "Entrada", "Vencimento", "Vencimento M1", "Vencimento M5", "Prazo",
+        "Preço de referência", "Assertividade sem duplicar perfis",
+        "Assertividade simulada (acertos / decisões)", "Oportunidades distintas",
+        "Avaliações sem duplicar perfis", "Pendentes", "GREEN", "Expiração",
+    )
+    for i,line in enumerate(lines):
+        safe = escape(line, quote=False)
+        if i == 0 or line in ("🕒 HORÁRIOS • BRASÍLIA", "📋 RESULTADO POR PERFIL",
+                              "📊 DESEMPENHO SEM DUPLICAÇÕES", "📈 AVALIAÇÕES POR PERFIL",
+                              "📋 DETALHAMENTO POR PRAZO"):
+            output.append("<b>" + safe + "</b>")
+        elif line.startswith("⚠️") or line.startswith("🚫") or line.startswith("Este encerramento"):
+            output.append("<i>" + safe + "</i>")
+        elif any(line.startswith(prefix) for prefix in ("📊 Pesquisa", "🔎 Pesquisa/demo", "📊 Resultado simulado")):
+            output.append("<i>" + safe + "</i>")
+        else:
+            # Bold only a known field label, not arbitrary markup.
+            label,sep,value = line.partition(": ")
+            if sep and any(label == name or label.endswith(" " + name) for name in labels):
+                output.append("<b>" + escape(label,quote=False) + ":</b> " + escape(value,quote=False))
+            else:
+                output.append(safe)
+    return "\n".join(output)
+
+
 def send_text(message, session=None, *, capture=None, reply_to=None):
     token=os.getenv("TELEGRAM_BOT_TOKEN","").strip()
     chat=os.getenv("TELEGRAM_CHAT_ID","").strip()
@@ -23,7 +58,7 @@ def send_text(message, session=None, *, capture=None, reply_to=None):
     if capture is not None:
         capture.clear()
     try:
-        payload={"chat_id":chat,"text":message,"protect_content":True,"disable_notification":False,"link_preview_options":{"is_disabled":True}}
+        payload={"chat_id":chat,"text":format_telegram_html(message),"parse_mode":"HTML","protect_content":True,"disable_notification":False,"link_preview_options":{"is_disabled":True}}
         if reply_to is not None:
             if str(reply_to.get("chat_id")) != chat:
                 return "wrong_group"
@@ -154,17 +189,16 @@ def notify_group_events(events, now=None, sender=None, pending=None, receipt=Non
             local = entry.astimezone(tz).strftime("%d/%m · %H:%M:%S")
             end_1m = (entry + timedelta(minutes=1)).astimezone(tz).strftime("%d/%m · %H:%M:%S")
             end_5m = (entry + timedelta(minutes=5)).astimezone(tz).strftime("%d/%m · %H:%M:%S")
-            lines = ["✅ TRADER AI PRO | SINAL CONFIRMADO","━━━━━━━━━━━━━━━━━━","📊 Pesquisa simulada", "",
-                     f"🔎 Sinal: #{reference}"]
+            lines = ["✅ TRADER AI PRO | SINAL CONFIRMADO","━━━━━━━━━━━━━━","📊 Pesquisa simulada • Forex", "",
+                     f"💱 Ativo: {asset.replace('FOREX:','')}", f"{'📈' if direction == 'CALL' else '📉'} Direção observada: {direction}",
+                     f"🧠 Estratégia: {', '.join(profiles)}", "", f"🔎 Sinal: #{reference}"]
             if linked:
                 lines.append(f"🟢 Pré-alerta confirmado: #{preview['id']}")
             elif matching:
                 lines.append(f"🆕 Novo sinal: pré-alerta #{preview['id']} já venceu.")
             else:
                 lines.append("🆕 Nova oportunidade sem pré-alerta vinculado.")
-            arrow = "📈" if direction == "CALL" else "📉"
-            lines.extend(["", f"💱 Ativo: {asset.replace('FOREX:','')}", f"{arrow} Direção observada: {direction}",
-                f"🧠 Estratégia: {', '.join(profiles)}", "", "🕒 HORÁRIOS • BRASÍLIA",
+            lines.extend(["", "🕒 HORÁRIOS • BRASÍLIA",
                 f"🕒 Entrada estimada (demo): {local}",
                 f"⌛ Vencimento M1: {end_1m}", f"⌛ Vencimento M5: {end_5m}", "",
                 "🚫 Entrada válida somente na abertura indicada; após esse horário, descarte.",
@@ -240,7 +274,7 @@ def notify_prealert(asset, candidates, confirmed, minimum, candle_closed_at,
             key = (asset,direction)
             preview = {"id":preview_id,"created":current,"deadline":deadline,"profiles":set(profiles)}
             arrow = "📈" if direction == "CALL" else "📉"
-            lines = ["🟡 TRADER AI PRO | PRÉ-ALERTA","━━━━━━━━━━━━━━━━━━","🔎 Pesquisa/demo — NÃO confirmado","",
+            lines = ["🟡 TRADER AI PRO | PRÉ-ALERTA","━━━━━━━━━━━━━━","🔎 Pesquisa/demo — NÃO confirmado","",
                      f"💱 Ativo: {asset.replace('FOREX:','')}",f"{arrow} Possível direção: {direction}",
                      f"🧠 Perfis: {', '.join(sorted(PROFILE_NAMES[p] for p in profiles))}",
                      f"🔎 Referência: #{preview_id}","",
@@ -296,7 +330,7 @@ def expire_prealerts(now=None, sender=None, pending=None):
                 reason = ("⏰ Prazo do pré-alerta expirou antes do novo sinal."
                           f"\n🆕 Sinal posterior independente: #{preview['later_signal_reference']}")
             deadline = preview["deadline"].astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m %H:%M:%S")
-            lines = ["🔴 TRADER AI PRO | PRÉ-ALERTA ENCERRADO","━━━━━━━━━━━━━━━━━━","📊 Pesquisa/demo","",
+            lines = ["🔴 TRADER AI PRO | PRÉ-ALERTA ENCERRADO","━━━━━━━━━━━━━━","📊 Pesquisa/demo","",
                      f"🔎 Referência: #{preview['id']}",f"💱 Ativo: {asset.replace('FOREX:','')} | {direction}",
                      f"🧠 Perfis: {', '.join(sorted(PROFILE_NAMES[p] for p in preview['profiles']))}",
                      f"⏰ Prazo: {deadline} (Brasília)","",reason,"",
