@@ -88,85 +88,114 @@ def discover_group(session=None):
 PROFILE_NAMES={"conservador":"Conservadora","equilibrado":"Equilibrada","exploratorio":"Exploratória"}
 MIN_ALERT_LEAD_SECONDS = 10
 
+def _deliver_notification(message, sender=None, capture=None, parent=None):
+    """Preserve the text reference even if Telegram no longer has the parent."""
+    if sender is not None:
+        return sender(message)
+    kwargs = {}
+    if capture is not None:
+        kwargs["capture"] = capture
+    if parent:
+        kwargs["reply_to"] = parent
+    return send_text(message, **kwargs)
+
+
+def _delivery_summary(results, empty):
+    if not results:
+        return empty
+    if all(result == "sent" for result in results):
+        return "sent"
+    if len(set(results)) == 1:
+        return results[0]
+    return "partial_or_unconfirmed"
+
+
 def notify_group_events(events, now=None, sender=None, pending=None, receipt=None):
-    """One audible notification per scan, only for newly saved paper events."""
+    """One message per opportunity so each can reply to its own preview."""
     if not enabled():
         return "disabled"
     if sender is None and not group_configured():
         return "not_configured"
-    current=now if now is not None else datetime.now(timezone.utc)
-    grouped={}
+    current = now if now is not None else datetime.now(timezone.utc)
     previews = _PREALERT_PENDING if pending is None else pending
-    linked = {}
     members = {}
-    references = {}
     try:
         for item in events:
-            observed=datetime.fromisoformat(item["event_at"].replace("Z","+00:00"))
-            entry=datetime.fromisoformat(item["entry_at"].replace("Z","+00:00"))
+            observed = datetime.fromisoformat(item["event_at"].replace("Z","+00:00"))
+            entry = datetime.fromisoformat(item["entry_at"].replace("Z","+00:00"))
             if (not 0 <= (current-observed).total_seconds() <= 30
                     or (entry-current).total_seconds() < MIN_ALERT_LEAD_SECONDS):
                 continue
             if item["profile"] not in PROFILE_NAMES or item["direction"] not in ("CALL","PUT"):
                 continue
-            key=(item["asset"],item["direction"],entry)
-            grouped.setdefault(key,set()).add(PROFILE_NAMES[item["profile"]])
+            key = (item["asset"],item["direction"],entry)
             members.setdefault(key,set()).add((item["profile"], observed.astimezone(timezone.utc).isoformat()))
-            preview_key = (item["asset"], item["direction"])
+        results = []
+        for (asset,direction,entry), group in sorted(members.items()):
+            current = now if now is not None else datetime.now(timezone.utc)
+            # Re-check the existing delivery window before each message.
+            group = {(profile,observed) for profile,observed in group
+                     if 0 <= (current-datetime.fromisoformat(observed)).total_seconds() <= 30}
+            if not group or (entry-current).total_seconds() < MIN_ALERT_LEAD_SECONDS:
+                continue
+            identity = repr((asset,direction,entry.astimezone(timezone.utc).isoformat(),sorted(group)))
+            reference = sha256(identity.encode()).hexdigest()[:20]
+            preview_key = (asset,direction)
             preview = previews.get(preview_key)
-            if (preview and preview["created"] <= observed < preview["deadline"]
-                    and current < preview["deadline"] and item["profile"] in preview["profiles"]):
-                linked[key] = (preview_key, preview["id"])
-        if not grouped:
-            return "expired_or_empty"
-        lines=["🔔 TRADER AI PRO | CENTRAL DE SINAIS","📊 Nova observação técnica — Pesquisa simulada",""]
-        for (asset,direction,entry),profiles in grouped.items():
+            matching = bool(preview and any(
+                p in preview["profiles"] and preview["created"] <= datetime.fromisoformat(o)
+                for p,o in group))
+            linked = matching and current < preview["deadline"] and any(
+                p in preview["profiles"] and preview["created"] <= datetime.fromisoformat(o) < preview["deadline"]
+                for p,o in group)
+            parent = preview.get("telegram_message") if linked else None
+            profiles = sorted({PROFILE_NAMES[p] for p,_ in group})
             tz = ZoneInfo("America/Sao_Paulo")
             local = entry.astimezone(tz).strftime("%d/%m · %H:%M:%S")
             end_1m = (entry + timedelta(minutes=1)).astimezone(tz).strftime("%d/%m · %H:%M:%S")
             end_5m = (entry + timedelta(minutes=5)).astimezone(tz).strftime("%d/%m · %H:%M:%S")
-            key = (asset,direction,entry)
-            identity = repr((asset,direction,entry.astimezone(timezone.utc).isoformat(),sorted(members[key])))
-            reference = sha256(identity.encode()).hexdigest()[:20]
-            references[key] = reference
-            lines.append(f"🔎 Sinal: #{reference}")
-            if (asset,direction,entry) in linked:
-                lines.append(f"🟢 Pré-alerta confirmado: #{linked[(asset,direction,entry)][1]}")
-            lines.extend([f"💱 Ativo: {asset.replace('FOREX:','')}",
-                f"📈 Direção observada: {direction}",
-                f"🧠 Estratégia: {', '.join(sorted(profiles))}",
+            lines = ["✅ TRADER AI PRO | SINAL CONFIRMADO","━━━━━━━━━━━━━━━━━━","📊 Pesquisa simulada", "",
+                     f"🔎 Sinal: #{reference}"]
+            if linked:
+                lines.append(f"🟢 Pré-alerta confirmado: #{preview['id']}")
+            elif matching:
+                lines.append(f"🆕 Novo sinal: pré-alerta #{preview['id']} já venceu.")
+            else:
+                lines.append("🆕 Nova oportunidade sem pré-alerta vinculado.")
+            arrow = "📈" if direction == "CALL" else "📉"
+            lines.extend(["", f"💱 Ativo: {asset.replace('FOREX:','')}", f"{arrow} Direção observada: {direction}",
+                f"🧠 Estratégia: {', '.join(profiles)}", "", "🕒 HORÁRIOS • BRASÍLIA",
                 f"🕒 Entrada estimada (demo): {local}",
-                f"⌛ Vencimento M1: {end_1m}",
-                f"⌛ Vencimento M5: {end_5m}",
+                f"⌛ Vencimento M1: {end_1m}", f"⌛ Vencimento M5: {end_5m}", "",
                 "🚫 Entrada válida somente na abertura indicada; após esse horário, descarte.",
-                "🇧🇷 Horários de Brasília",""])
-        lines.extend(["✅ Confirmado no provedor; não na corretora.",
-            "⚠️ Somente pesquisa/demo. Horário estimado pelo provedor; sincronização com a IQ Option não verificada.",
-            "🌐 https://trader-ai-pro-v2.streamlit.app/"])
-        telegram_message = {}
-        result = sender("\n".join(lines)) if sender is not None else send_text("\n".join(lines), capture=telegram_message)
-        if result == "sent" and receipt is not None:
-            for key, reference in references.items():
-                try:
-                    asset,direction,entry = key
-                    if telegram_message:
-                        receipt(reference, asset, direction, entry, sorted(members[key]), telegram_message=telegram_message)
-                    else:
-                        receipt(reference, asset, direction, entry, sorted(members[key]))
-                except Exception:
-                    logger.warning("Telegram: comprovante de sinal não registrado; resultado não será anunciado.")
-        if result in ("sent", "unconfirmed"):
-            for preview_key, preview_id in linked.values():
-                preview = previews.get(preview_key)
-                if preview and preview["id"] == preview_id:
+                "✅ Confirmado no provedor; não na corretora.",
+                "⚠️ Somente pesquisa/demo; sincronização com a IQ Option não verificada.",
+                "🌐 https://trader-ai-pro-v2.streamlit.app/"])
+            telegram_message = {}
+            result = _deliver_notification("\n".join(lines),sender,telegram_message,parent)
+            results.append(result)
+            # A later signal is independent of an expired preview, never cancelled by it.
+            if matching and result in ("sent","unconfirmed"):
+                if linked:
                     if result == "sent":
-                        previews.pop(preview_key, None)
+                        previews.pop(preview_key,None)
                     else:
                         preview["delivery_uncertain"] = True
-        return result
+                elif result == "sent":
+                    preview["later_signal_reference"] = reference
+            if result == "sent" and receipt is not None:
+                try:
+                    if telegram_message:
+                        receipt(reference,asset,direction,entry,sorted(group),telegram_message=telegram_message)
+                    else:
+                        receipt(reference,asset,direction,entry,sorted(group))
+                except Exception:
+                    logger.warning("Telegram: comprovante de sinal não registrado; resultado não será anunciado.")
+        return _delivery_summary(results,"expired_or_empty")
     except Exception:
         logger.warning("Telegram: alerta agrupado não processado.")
         return "unconfirmed"
+
 
 # Process-local cooldown: previews never affect research or trade confirmation.
 _PREALERT_LAST = {}
@@ -205,25 +234,29 @@ def notify_prealert(asset, candidates, confirmed, minimum, candle_closed_at,
             return "no_preview"
         deadline = current + timedelta(seconds=PREALERT_COOLDOWN_SECONDS)
         valid_until = deadline.astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m %H:%M:%S")
-        created = {}
-        lines = ["🟡 TRADER AI PRO | PRÉ-ALERTA","Pesquisa/demo — candidato NÃO confirmado",
-                 f"💱 Ativo: {asset.replace('FOREX:','')}"]
+        results = []
         for direction, profiles in sorted(groups.items()):
             preview_id = uuid4().hex[:12].upper()
             key = (asset,direction)
-            created[key] = {"id":preview_id,"created":current,"deadline":deadline,"profiles":set(profiles)}
-            lines.extend([f"🔎 Referência: #{preview_id}",f"📈 Possível direção: {direction}",f"🧠 Perfis: {', '.join(sorted(PROFILE_NAMES[p] for p in profiles))}"])
+            preview = {"id":preview_id,"created":current,"deadline":deadline,"profiles":set(profiles)}
+            arrow = "📈" if direction == "CALL" else "📉"
+            lines = ["🟡 TRADER AI PRO | PRÉ-ALERTA","━━━━━━━━━━━━━━━━━━","🔎 Pesquisa/demo — NÃO confirmado","",
+                     f"💱 Ativo: {asset.replace('FOREX:','')}",f"{arrow} Possível direção: {direction}",
+                     f"🧠 Perfis: {', '.join(sorted(PROFILE_NAMES[p] for p in profiles))}",
+                     f"🔎 Referência: #{preview_id}","",
+                     "⏳ Aguardando confirmação técnica; sem horário de entrada definido.",
+                     f"⏰ Descarte este pré-alerta após {valid_until} (Brasília).","",
+                     "⚠️ Apenas preparação em demo. Sem confirmação, nenhuma entrada."]
             cache[key] = current
-        lines.extend(["⏳ Aguardando confirmação técnica; sem horário de entrada definido.",
-                      f"🚫 Descarte este pré-alerta após {valid_until} (Brasília).",
-                      "⚠️ Apenas preparação para comparação em demo. Sem confirmação, nenhuma entrada.",
-                      "A confirmação pode não ocorrer. Não antecipe a operação."])
-        result = (sender if sender is not None else send_text)("\n".join(lines))
-        if result in ("sent","unconfirmed"):
-            for key, preview in created.items():
+            telegram_message = {}
+            result = _deliver_notification("\n".join(lines),sender,telegram_message)
+            results.append(result)
+            if result in ("sent","unconfirmed"):
                 preview["preview_uncertain"] = result == "unconfirmed"
+                if telegram_message:
+                    preview["telegram_message"] = telegram_message
                 previews[key] = preview
-        return result
+        return _delivery_summary(results,"no_preview")
     except Exception:
         logger.warning("Telegram: pré-alerta não processado.")
         return "unconfirmed"
@@ -252,17 +285,27 @@ def expire_prealerts(now=None, sender=None, pending=None):
         expired = [(key,preview) for key,preview in previews.items() if current >= preview["deadline"]]
         if not expired:
             return "no_expired"
-        lines = ["🔴 TRADER AI PRO | PRÉ-ALERTA ENCERRADO","Pesquisa/demo"]
+        results = []
         for (asset,direction), preview in expired:
-            lines.extend([f"🔎 Referência: #{preview['id']}",f"💱 Ativo: {asset.replace('FOREX:','')} | {direction}",
-                ("⚠️ Confirmação do envio final incerta; oportunidade encerrada." if preview.get("delivery_uncertain") else
-                 "❌ Cancelado: chegou à confirmação técnica, mas faltou cotação recente e válida." if preview.get("blocked_quote") else
-                 "❌ Cancelado: prazo de confirmação comunicada expirou."),
-                "🚫 Descarte o pré-alerta. Não realize entrada com base nele."])
-        # At-most-once attempt: avoid repeated messages after ambiguous API delivery.
-        for key,_ in expired:
-            previews.pop(key,None)
-        return (sender if sender is not None else send_text)("\n".join(lines))
+            reason = ("⚠️ Entrega da confirmação incerta; prazo do pré-alerta encerrado."
+                      if preview.get("delivery_uncertain") else
+                      "❌ Cancelado: chegou à confirmação técnica, mas faltou cotação recente e válida."
+                      if preview.get("blocked_quote") else
+                      "❌ Cancelado: prazo de confirmação comunicada expirou.")
+            if preview.get("later_signal_reference"):
+                reason = ("⏰ Prazo do pré-alerta expirou antes do novo sinal."
+                          f"\n🆕 Sinal posterior independente: #{preview['later_signal_reference']}")
+            deadline = preview["deadline"].astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m %H:%M:%S")
+            lines = ["🔴 TRADER AI PRO | PRÉ-ALERTA ENCERRADO","━━━━━━━━━━━━━━━━━━","📊 Pesquisa/demo","",
+                     f"🔎 Referência: #{preview['id']}",f"💱 Ativo: {asset.replace('FOREX:','')} | {direction}",
+                     f"🧠 Perfis: {', '.join(sorted(PROFILE_NAMES[p] for p in preview['profiles']))}",
+                     f"⏰ Prazo: {deadline} (Brasília)","",reason,"",
+                     "🚫 Descarte somente este pré-alerta.",
+                     "Este encerramento NÃO cancela outros sinais confirmados."]
+            # At most one attempt per preview; do not retry ambiguous network outcomes.
+            previews.pop((asset,direction),None)
+            results.append(_deliver_notification("\n".join(lines),sender,parent=preview.get("telegram_message")))
+        return _delivery_summary(results,"no_expired")
     except Exception:
         logger.warning("Telegram: encerramento de pré-alerta não processado.")
         return "unconfirmed"
