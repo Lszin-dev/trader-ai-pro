@@ -82,3 +82,18 @@ class ResultTests(unittest.TestCase):
             send_result_reply("GREEN",self.receipt)
             self.assertIn("sem vínculo disponível",sender.call_args.args[0])
             self.assertEqual(sender.call_args.kwargs,{})
+
+    def test_daily_distinct_expiry_does_not_count_profiles_twice(self):
+        rows=[self.row,dict(self.row,strategy_version="experimental-balanced-v1"),
+              dict(self.row,expiration_minutes=5,status="ERRO"),
+              dict(self.row,expiration_minutes=5,status="ERRO",strategy_version="experimental-balanced-v1")]
+        msg=daily_message(date(2026,12,2),rows)
+        self.assertIn("Avaliações sem duplicar perfis: 2",msg)
+        self.assertIn("GREEN: 1  |  🔴 RED: 1",msg)
+        self.assertIn("Assertividade sem duplicar perfis: 50.0%",msg)
+        self.assertIn("GREEN: 2 | RED: 2 | EMPATE: 0",msg)
+
+    def test_daily_conflicting_outcomes_are_not_decisive(self):
+        msg=daily_message(date(2026,12,2),[self.row,dict(self.row,status="ERRO",strategy_version="experimental-balanced-v1")])
+        self.assertIn("Divergentes: 1",msg)
+        self.assertIn("Assertividade sem duplicar perfis: N/D",msg)
