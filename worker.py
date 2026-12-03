@@ -49,7 +49,7 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
 LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
-WORKER_REVISION = "2026-12-03-telegram-professional-v9"
+WORKER_REVISION = "2026-12-03-expiry-lab-v10"
 _TELEGRAM_DISCOVERED = False
 STREAM_ENABLED = os.getenv("TWELVE_DATA_STREAM_ENABLED", "true").lower() == "true"
 _STREAM = None
@@ -408,6 +408,15 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                                      (data_1m.index[-1] + pd.Timedelta(minutes=1)).to_pydatetime())
             if preview not in ("no_preview","disabled"):
                 logger.info("Telegram pré-alerta: %s", preview)
+        # Isolated experiment, after all official messages; never feeds back into strategy.
+        if RESEARCH_ENABLED and os.getenv("LAB_HORIZONS_ENABLED","true").lower()=="true":
+            try:
+                from expiry_lab import run_lab_cycle
+                lab = run_lab_cycle(asset_key,data_1m,telegram_events,
+                                    outcome["details"].get("direction_diagnostics") or {})
+                logger.info("Laboratório M1/M5: %s",lab)
+            except Exception:
+                logger.warning("Laboratório indisponível; sinais oficiais preservados.")
         return outcome
     except Exception as exc:
         logger.warning("%s: monitoramento indisponível: %s", asset_key, exc)
