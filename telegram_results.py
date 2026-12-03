@@ -96,8 +96,8 @@ def result_messages(receipt, rows):
                 continue
             statuses = {r["status"] for _,r in matched}
             title = STATUS[next(iter(statuses))] if len(statuses)==1 else "📊 RESULTADOS POR PERFIL"
-            lines = [f"TRADER AI PRO | {title}","━━━━━━━━━━━━━━━━━━","📊 Resultado simulado","",f"🔎 Sinal: #{receipt['reference']}",
-                     f"💱 {receipt['asset'].replace('FOREX:','')} | {receipt['direction']} | M{expiry}",
+            lines = [f"TRADER AI PRO | {title}","━━━━━━━━━━━━━━","📊 Resultado simulado","",f"🔎 Sinal: #{receipt['reference']}",
+                     f"💱 Ativo: {receipt['asset'].replace('FOREX:','')}",f"📍 Direção observada: {receipt['direction']}",f"⏱️ Expiração: M{expiry}",
                      f"🕒 Entrada: {_local(receipt['entry'])} (Brasília)",
                      f"⌛ Vencimento: {_local(matched[0][1]['target_at'])}","","📋 RESULTADO POR PERFIL"]
             for profile,row in matched:
@@ -111,20 +111,41 @@ def daily_message(day,rows):
     counts = Counter(r["status"] for r in rows)
     decisive = counts["ACERTO"]+counts["ERRO"]
     rate = f"{100*counts['ACERTO']/decisive:.1f}%" if decisive else "N/D"
-    unique = len({(r["ativo"],r["direction"],_iso(r["entry_at"])) for r in rows})
-    lines = ["📊 TRADER AI PRO | RELATÓRIO DIÁRIO",f"📅 {day:%d/%m/%Y} — Brasília",
+    unique = len({(r["provider"],r["ativo"],r["direction"],_iso(r["entry_at"])) for r in rows})
+    # Same provider, asset, direction, entry and expiry = one observation.
+    # Conflicting profile outcomes are explicitly excluded from the decisive count.
+    distinct = defaultdict(set)
+    for r in rows:
+        distinct[(r["provider"],r["ativo"],r["direction"],_iso(r["entry_at"]),r["expiration_minutes"])].add(r["status"])
+    dedup = Counter(next(iter(statuses)) if len(statuses)==1 else "DIVERGENTE" for statuses in distinct.values())
+    n = dedup["ACERTO"]+dedup["ERRO"]
+    dedup_rate = f"{100*dedup['ACERTO']/n:.1f}%" if n else "N/D"
+    lines = ["📊 TRADER AI PRO | RELATÓRIO DIÁRIO","━━━━━━━━━━━━━━",
+             f"📅 {day:%d/%m/%Y} — Brasília","",
+             "📊 DESEMPENHO SEM DUPLICAÇÕES",
+             f"🎯 Oportunidades distintas: {unique}",
+             f"🔎 Avaliações sem duplicar perfis: {len(distinct)}",
+             f"🟢 GREEN: {dedup['ACERTO']}  |  🔴 RED: {dedup['ERRO']}",
+             f"⚪ Empates: {dedup['EMPATE']}  |  ⏳ Pendentes: {dedup['PENDENTE']}",
+             f"⚠️ Sem dados: {dedup['SEM_DADOS']}  |  Divergentes: {dedup['DIVERGENTE']}",
+             f"🎯 Assertividade sem duplicar perfis: {dedup_rate}","",
+             "📈 AVALIAÇÕES POR PERFIL",
              f"Oportunidades distintas: {unique} | Avaliações M1/M5: {len(rows)}",
              f"GREEN: {counts['ACERTO']} | RED: {counts['ERRO']} | EMPATE: {counts['EMPATE']}",
              f"Pendentes: {counts['PENDENTE']} | Sem dados: {counts['SEM_DADOS']}",
-             f"Assertividade simulada (acertos / decisões): {rate}"]
+             f"Assertividade simulada (acertos / decisões): {rate}","",
+             "📋 DETALHAMENTO POR PRAZO"]
     reverse = {v:PROFILE_NAMES[k] for k,v in VERSIONS.items()}
     buckets = defaultdict(Counter)
     for r in rows:
         buckets[(r["ativo"],reverse.get(r["strategy_version"],"Outro perfil"),r["expiration_minutes"])][r["status"]]+=1
     for (asset,profile,expiry),c in sorted(buckets.items()):
-        lines.append(f"{asset.replace('FOREX:','')} | {profile} M{expiry}: {c['ACERTO']}A / {c['ERRO']}E / {c['EMPATE']} empate / {c['PENDENTE']} pend. / {c['SEM_DADOS']} s/d")
-    lines.append("Todas as avaliações registradas, inclusive sinais sem alerta entregue. Perfis e prazos podem compartilhar a mesma oportunidade. Não representa lucro nem resultado da corretora.")
+        lines.append(f"{asset.replace('FOREX:','')} · {profile} · M{expiry}: {c['ACERTO']}A / {c['ERRO']}E / {c['EMPATE']} empate / {c['PENDENTE']} pend. / {c['SEM_DADOS']} s/d")
+    lines.extend(["","⚠️ Resultados simulados pela Twelve Data. Inclui avaliações sem alerta entregue.",
+                  "Taxa = acertos / (acertos + erros); não representa lucro nem resultado da corretora.",
+                  "🌐 https://trader-ai-pro-v2.streamlit.app/"])
     return "\n".join(lines)
+
 
 def poll_results_and_daily(now=None,client=None,sender=None):
     global _LAST_POLL
