@@ -96,15 +96,15 @@ def result_messages(receipt, rows):
                 continue
             statuses = {r["status"] for _,r in matched}
             title = STATUS[next(iter(statuses))] if len(statuses)==1 else "📊 RESULTADOS POR PERFIL"
-            lines = [f"TRADER AI PRO | {title}",f"🔎 Sinal: #{receipt['reference']}",
+            lines = [f"TRADER AI PRO | {title}","━━━━━━━━━━━━━━━━━━","📊 Resultado simulado","",f"🔎 Sinal: #{receipt['reference']}",
                      f"💱 {receipt['asset'].replace('FOREX:','')} | {receipt['direction']} | M{expiry}",
                      f"🕒 Entrada: {_local(receipt['entry'])} (Brasília)",
-                     f"⌛ Vencimento: {_local(matched[0][1]['target_at'])}"]
+                     f"⌛ Vencimento: {_local(matched[0][1]['target_at'])}","","📋 RESULTADO POR PERFIL"]
             for profile,row in matched:
                 lines.append(f"{PROFILE_NAMES[profile]}: {STATUS[row['status']]}")
                 if row["status"]!="SEM_DADOS":
                     lines.append(f"Preço de referência: {row['entry_price']} → {row['final_price']}")
-            lines.append("Pesquisa simulada pela Twelve Data; não comprova resultado ou execução na corretora.")
+            lines.extend(["","⚠️ Pesquisa simulada pela Twelve Data; não comprova resultado ou execução na corretora."])
             yield expiry,"\n".join(lines)
 
 def daily_message(day,rows):
