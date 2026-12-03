@@ -1,0 +1,43 @@
+import unittest
+import pandas as pd
+from expiry_lab import horizon_filter,make_lab_rows
+
+class ExpiryLabTests(unittest.TestCase):
+    def setUp(self):
+        self.now=pd.Timestamp("2026-12-03T12:00:08Z")
+        self.candle=pd.Timestamp("2026-12-03T11:59:00Z")
+        self.event={"asset":"FOREX:EURUSD","direction":"CALL","profile":"conservador",
+                    "event_at":"2026-12-03T12:00:05Z","entry_at":"2026-12-03T12:01:00Z"}
+        self.detail={"score":86.9,"checks":{k:True for k in ("ema_1m","macd_1m","price_1m","rsi_1m","momentum_1m","candle_1m","trend_5m_consistent","ema_5m","macd_5m","price_5m")},
+                     "metrics":{"trend_consistency_5m":100,"ema_gap_5m_atr":0.4}}
+
+    def rows(self,events=None,now=None):
+        return make_lab_rows("FOREX:EURUSD",events if events is not None else [self.event],
+                             {"CALL":self.detail},self.candle,now if now is not None else self.now)
+
+    def test_paired_distinct_horizons(self):
+        rows=self.rows([self.event,dict(self.event,profile="equilibrado")])
+        self.assertEqual([r["expiration_minutes"] for r in rows],[1,5])
+        self.assertEqual(len(rows),2)
+        self.assertTrue(all(r["eligible"] for r in rows))
+        self.assertEqual(rows[0]["features"]["baseline_profiles"],["conservador","equilibrado"])
+
+    def test_independent_rejection_keeps_baseline(self):
+        self.detail["checks"]["candle_1m"]=False
+        rows=self.rows()
+        self.assertFalse(rows[0]["eligible"])
+        self.assertTrue(rows[1]["eligible"])
+        self.detail["checks"]["candle_1m"]=True
+        self.detail["metrics"]["trend_consistency_5m"]=66.7
+        rows=self.rows()
+        self.assertTrue(rows[0]["eligible"])
+        self.assertFalse(rows[1]["eligible"])
+
+    def test_missing_metrics_fail_closed(self):
+        self.assertFalse(horizon_filter(1,{})[0])
+        self.assertFalse(horizon_filter(5,{"checks":self.detail["checks"]})[0])
+
+    def test_late_or_conflicting_never_backfills(self):
+        self.assertEqual(self.rows(now=pd.Timestamp("2026-12-03T12:00:55Z")),[])
+        self.assertEqual(self.rows(now=pd.Timestamp("2026-12-03T12:01:01Z")),[])
+        self.assertEqual(self.rows([self.event,dict(self.event,direction="PUT")]),[])
