@@ -12,7 +12,7 @@ TABLE = "telegram_delivery_v1"
 TZ = ZoneInfo("America/Sao_Paulo")
 VERSIONS = {"conservador":"technical-v2.1","equilibrado":"experimental-balanced-v1",
             "exploratorio":"experimental-exploratory-v1"}
-STATUS = {"ACERTO":"🟢 GREEN (ACERTO)", "ERRO":"🔴 RED (ERRO)", "EMPATE":"⚪ EMPATE", "SEM_DADOS":"⚠️ SEM DADOS"}
+STATUS = {"ACERTO":"Movimento favorável (simulado)", "ERRO":"Movimento contrário (simulado)", "EMPATE":"EMPATE na fonte", "SEM_DADOS":"SEM DADOS na fonte"}
 FIRST_REPORT_DAY = date(2026,12,2)
 _LAST_POLL = None
 _DAILY_HANDLED = set()
@@ -94,9 +94,7 @@ def result_messages(receipt, rows):
         else:
             if not matched:
                 continue
-            statuses = {r["status"] for _,r in matched}
-            title = STATUS[next(iter(statuses))] if len(statuses)==1 else "📊 RESULTADOS POR PERFIL"
-            lines = [f"TRADER AI PRO | {title}","━━━━━━━━━━━━━━","📊 Resultado simulado","",f"🔎 Sinal: #{receipt['reference']}",
+            lines = ["🔎 TRADER AI PRO | AVALIAÇÃO DA FONTE","━━━━━━━━━━━━━━","⚠️ IQ Option: RESULTADO NÃO VERIFICADO","📊 Resultado simulado • Twelve Data","",f"🔎 Sinal: #{receipt['reference']}",
                      f"💱 Ativo: {receipt['asset'].replace('FOREX:','')}",f"📍 Direção observada: {receipt['direction']}",f"⏱️ Expiração: M{expiry}",
                      f"🕒 Entrada: {_local(receipt['entry'])} (Brasília)",
                      f"⌛ Vencimento: {_local(matched[0][1]['target_at'])}","","📋 RESULTADO POR PERFIL"]
@@ -104,7 +102,7 @@ def result_messages(receipt, rows):
                 lines.append(f"{PROFILE_NAMES[profile]}: {STATUS[row['status']]}")
                 if row["status"]!="SEM_DADOS":
                     lines.append(f"Preço de referência: {row['entry_price']} → {row['final_price']}")
-            lines.extend(["","⚠️ Pesquisa simulada pela Twelve Data; não comprova resultado ou execução na corretora."])
+            lines.extend(["","Metodologia: abertura do candle no horário estimado e abertura no vencimento; não é o STR ou a liquidação da IQ Option.","⚠️ Aguardando evidência da corretora. Não classificado como GREEN ou RED da IQ Option."])
             yield expiry,"\n".join(lines)
 
 def daily_message(day,rows):
@@ -120,18 +118,18 @@ def daily_message(day,rows):
     dedup = Counter(next(iter(statuses)) if len(statuses)==1 else "DIVERGENTE" for statuses in distinct.values())
     n = dedup["ACERTO"]+dedup["ERRO"]
     dedup_rate = f"{100*dedup['ACERTO']/n:.1f}%" if n else "N/D"
-    lines = ["📊 TRADER AI PRO | RELATÓRIO DIÁRIO","━━━━━━━━━━━━━━",
+    lines = ["📊 TRADER AI PRO | RELATÓRIO DE PESQUISA","━━━━━━━━━━━━━━","⚠️ Fonte Twelve Data • IQ Option não verificada",
              f"📅 {day:%d/%m/%Y} — Brasília","",
              "📊 DESEMPENHO SEM DUPLICAÇÕES",
              f"🎯 Oportunidades distintas: {unique}",
              f"🔎 Avaliações sem duplicar perfis: {len(distinct)}",
-             f"🟢 GREEN: {dedup['ACERTO']}  |  🔴 RED: {dedup['ERRO']}",
+             f"Favoráveis: {dedup['ACERTO']}  |  Contrários: {dedup['ERRO']}",
              f"⚪ Empates: {dedup['EMPATE']}  |  ⏳ Pendentes: {dedup['PENDENTE']}",
              f"⚠️ Sem dados: {dedup['SEM_DADOS']}  |  Divergentes: {dedup['DIVERGENTE']}",
              f"🎯 Assertividade sem duplicar perfis: {dedup_rate}","",
              "📈 AVALIAÇÕES POR PERFIL",
              f"Oportunidades distintas: {unique} | Avaliações M1/M5: {len(rows)}",
-             f"GREEN: {counts['ACERTO']} | RED: {counts['ERRO']} | EMPATE: {counts['EMPATE']}",
+             f"Favoráveis: {counts['ACERTO']} | Contrários: {counts['ERRO']} | EMPATE: {counts['EMPATE']}",
              f"Pendentes: {counts['PENDENTE']} | Sem dados: {counts['SEM_DADOS']}",
              f"Assertividade simulada (acertos / decisões): {rate}","",
              "📋 DETALHAMENTO POR PRAZO"]
@@ -142,7 +140,7 @@ def daily_message(day,rows):
     for (asset,profile,expiry),c in sorted(buckets.items()):
         lines.append(f"{asset.replace('FOREX:','')} · {profile} · M{expiry}: {c['ACERTO']}A / {c['ERRO']}E / {c['EMPATE']} empate / {c['PENDENTE']} pend. / {c['SEM_DADOS']} s/d")
     lines.extend(["","⚠️ Resultados simulados pela Twelve Data. Inclui avaliações sem alerta entregue.",
-                  "Taxa = acertos / (acertos + erros); não representa lucro nem resultado da corretora.",
+                  "Taxa direcional simulada = favoráveis / (favoráveis + contrários); resultado e assertividade na IQ Option: não verificados.",
                   "🌐 https://trader-ai-pro-v2.streamlit.app/"])
     return "\n".join(lines)
 
