@@ -79,7 +79,7 @@ def make_lab_rows(asset, events, diagnostics, candle, now=None):
     return rows
 
 
-def run_lab_cycle(asset, frame, events, diagnostics, client=None, now=None):
+def run_lab_cycle(asset, frame, events, diagnostics, client=None, now=None, quote=None):
     """Run after official notifications. Evaluate both accepted and rejected."""
     from historico import obter_cliente
     db = client if client is not None else obter_cliente()
@@ -87,6 +87,10 @@ def run_lab_cycle(asset, frame, events, diagnostics, client=None, now=None):
     rows = make_lab_rows(asset,events,diagnostics,frame.index[-1],current)
     recorded = 0
     if rows:
+        from reversal_lab import reversal_features
+        timing = reversal_features(frame, rows[0]["direction"], current, quote)
+        for row in rows:
+            row["features"]["reversal_guard_v1"] = timing
         result = db.table(TABLE).upsert(rows,on_conflict=",".join(KEYS),ignore_duplicates=True).execute()
         recorded = len(result.data or [])
     due = current-pd.Timedelta(minutes=1)
