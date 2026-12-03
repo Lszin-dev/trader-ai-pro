@@ -122,3 +122,50 @@ class TelegramTests(unittest.TestCase):
             self.assertIn("Cancelado",sender.call_args.args[0])
             self.assertEqual(expire_prealerts(later+timedelta(seconds=301),sender,pending),"no_expired")
         self.assertEqual(sender.call_count,4)
+
+    def test_preview_and_terminal_messages_reply_to_correct_parent(self):
+        now=datetime(2026,12,2,12,0,5,tzinfo=timezone.utc)
+        pending,state={},{}
+        candidates={"conservador":{"candidate":"CALL","confirmations":1},
+                    "exploratorio":{"candidate":"PUT","confirmations":1}}
+        sent=[]
+        def fake_send(message,**kwargs):
+            sent.append((message,kwargs.copy()))
+            if "capture" in kwargs:
+                kwargs["capture"].update({"chat_id":"-100123","message_id":len(sent)})
+            return "sent"
+        with patch.dict(os.environ,{"TELEGRAM_ALERTS_ENABLED":"true","TELEGRAM_PREALERT_ENABLED":"true","TELEGRAM_BOT_TOKEN":"test","TELEGRAM_CHAT_ID":"-100123"}), patch("telegram_alerts.send_text",side_effect=fake_send):
+            self.assertEqual(notify_prealert("FOREX:EURUSD",candidates,[],2,now.replace(second=0),now,state=state,pending=pending),"sent")
+            call=pending[("FOREX:EURUSD","CALL")]
+            put=pending[("FOREX:EURUSD","PUT")]
+            self.assertNotEqual(call["telegram_message"],put["telegram_message"])
+            observed=now+timedelta(minutes=2)
+            event={"asset":"FOREX:EURUSD","direction":"CALL","profile":"conservador","event_at":observed.isoformat(),"entry_at":"2026-12-02T12:03:00+00:00"}
+            receipt=Mock()
+            self.assertEqual(notify_group_events([event],observed,pending=pending,receipt=receipt),"sent")
+            self.assertEqual(sent[-1][1]["reply_to"],call["telegram_message"])
+            self.assertNotIn(("FOREX:EURUSD","CALL"),pending)
+            self.assertEqual(receipt.call_args.kwargs["telegram_message"]["message_id"],3)
+            self.assertEqual(expire_prealerts(now+timedelta(minutes=5),pending=pending),"sent")
+            self.assertEqual(sent[-1][1]["reply_to"],put["telegram_message"])
+            self.assertIn(put["id"],sent[-1][0])
+            self.assertNotIn(call["id"],sent[-1][0])
+            self.assertEqual(expire_prealerts(now+timedelta(minutes=6),pending=pending),"no_expired")
+        self.assertEqual(len(sent),4)
+
+    def test_late_confirmation_does_not_cancel_new_signal(self):
+        now=datetime(2026,12,2,12,0,5,tzinfo=timezone.utc)
+        pending,state={},{}
+        candidates={"conservador":{"candidate":"CALL","confirmations":1}}
+        sender=Mock(return_value="sent")
+        with patch.dict(os.environ,{"TELEGRAM_ALERTS_ENABLED":"true","TELEGRAM_PREALERT_ENABLED":"true"}):
+            self.assertEqual(notify_prealert("FOREX:EURUSD",candidates,[],2,now.replace(second=0),now,sender,state,pending),"sent")
+            observed=now+timedelta(minutes=5,seconds=10)
+            event={"asset":"FOREX:EURUSD","direction":"CALL","profile":"conservador","event_at":observed.isoformat(),"entry_at":"2026-12-02T12:06:00+00:00"}
+            self.assertEqual(notify_group_events([event],observed,sender,pending),"sent")
+            self.assertIn("já venceu",sender.call_args.args[0])
+            ref=pending[("FOREX:EURUSD","CALL")]["later_signal_reference"]
+            self.assertEqual(expire_prealerts(observed,sender,pending),"sent")
+            self.assertIn(ref,sender.call_args.args[0])
+            self.assertIn("NÃO cancela outros sinais confirmados",sender.call_args.args[0])
+            self.assertNotIn("Cancelado:",sender.call_args.args[0])
