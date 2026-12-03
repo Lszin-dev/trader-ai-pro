@@ -13,7 +13,7 @@ class ResultTests(unittest.TestCase):
                   "observed_at":self.obs,"strategy_version":"technical-v2.1","expiration_minutes":1,
                   "status":"ACERTO","target_at":"2026-12-02T12:02:00+00:00","entry_price":1.1,"final_price":1.2}
     def test_result_matches_exact_advertised_event(self):
-        for status,word in (("ACERTO","GREEN"),("ERRO","RED"),("EMPATE","EMPATE"),("SEM_DADOS","SEM DADOS")):
+        for status,word in (("ACERTO","Movimento favorável"),("ERRO","Movimento contrário"),("EMPATE","EMPATE"),("SEM_DADOS","SEM DADOS")):
             messages=list(result_messages(self.receipt,[dict(self.row,status=status)]))
             self.assertEqual(len(messages),1)
             self.assertEqual(messages[0][0],1)
@@ -26,7 +26,7 @@ class ResultTests(unittest.TestCase):
         msg=daily_message(date(2026,12,2),[self.row,dict(self.row,status="ERRO"),dict(self.row,status="EMPATE")])
         self.assertIn("Oportunidades distintas: 1",msg)
         self.assertIn("50.0%",msg)
-        self.assertIn("GREEN: 1 | RED: 1 | EMPATE: 1",msg)
+        self.assertIn("Favoráveis: 1 | Contrários: 1 | EMPATE: 1",msg)
     def test_receipt_only_after_accepted_alert(self):
         now=datetime.fromisoformat(self.obs)
         event={"asset":"FOREX:EURUSD","direction":"CALL","profile":"conservador","event_at":self.obs,"entry_at":self.entry}
@@ -89,11 +89,23 @@ class ResultTests(unittest.TestCase):
               dict(self.row,expiration_minutes=5,status="ERRO",strategy_version="experimental-balanced-v1")]
         msg=daily_message(date(2026,12,2),rows)
         self.assertIn("Avaliações sem duplicar perfis: 2",msg)
-        self.assertIn("GREEN: 1  |  🔴 RED: 1",msg)
+        self.assertIn("Favoráveis: 1  |  Contrários: 1",msg)
         self.assertIn("Assertividade sem duplicar perfis: 50.0%",msg)
-        self.assertIn("GREEN: 2 | RED: 2 | EMPATE: 0",msg)
+        self.assertIn("Favoráveis: 2 | Contrários: 2 | EMPATE: 0",msg)
 
     def test_daily_conflicting_outcomes_are_not_decisive(self):
         msg=daily_message(date(2026,12,2),[self.row,dict(self.row,status="ERRO",strategy_version="experimental-balanced-v1")])
         self.assertIn("Divergentes: 1",msg)
         self.assertIn("Assertividade sem duplicar perfis: N/D",msg)
+
+    def test_broker_not_verified_in_result_and_report(self):
+        msg=list(result_messages(self.receipt,[self.row]))[0][1]
+        self.assertIn("IQ Option: RESULTADO NÃO VERIFICADO",msg)
+        self.assertIn("Movimento favorável (simulado)",msg)
+        self.assertNotIn("🟢 GREEN",msg)
+        self.assertNotIn("🔴 RED",msg)
+        self.assertIn("não é o STR",msg)
+        report=daily_message(date(2026,12,3),[self.row])
+        self.assertIn("IQ Option não verificada",report)
+        self.assertNotIn("GREEN:",report)
+        self.assertNotIn("RED:",report)
