@@ -49,7 +49,7 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
 LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
-WORKER_REVISION = "2026-12-03-broker-result-integrity-v11"
+WORKER_REVISION = "2026-12-03-source-integrity-audit-v12"
 _TELEGRAM_DISCOVERED = False
 STREAM_ENABLED = os.getenv("TWELVE_DATA_STREAM_ENABLED", "true").lower() == "true"
 _STREAM = None
@@ -390,6 +390,13 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                 research_details["experimental_error"] = "Falha na pesquisa paralela."
         if _STREAM is not None:
             research_details["stream"] = _STREAM.snapshot()
+            # Measurement only; no additional market requests or decision feedback.
+            if _STREAM.symbol == symbol.upper() and symbol.upper()=="EUR/USD":
+                try:
+                    from source_integrity import compare_minute_samples
+                    research_details["source_integrity"] = compare_minute_samples(_STREAM.audit_samples(),data_1m)
+                except Exception:
+                    research_details["source_integrity"] = {"state":"unavailable","broker_verified":False}
         outcome["details"]["research"] = research_details
         _persist_state("twelvedata", outcome, data_1m)
         if telegram_events:
