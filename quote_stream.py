@@ -1,5 +1,6 @@
 """Single trial WebSocket for provider-side quote freshness; never a broker feed."""
 import json
+from collections import deque
 import logging
 import math
 import threading
@@ -18,6 +19,7 @@ class QuoteStream:
         self._stop = threading.Event()
         self._thread = None
         self._quote = None
+        self._samples = deque(maxlen=120)
         self._state = "starting"
         self._count = 0
         self._fresh = 0
@@ -45,10 +47,15 @@ class QuoteStream:
             if self._quote and stamp <= self._quote["timestamp"]:
                 return False
             self._quote = {"price": price, "timestamp": stamp, "receive_lag_seconds": round(lag, 3)}
+            self._samples.append({"price":price,"timestamp":stamp})
             self._count += 1
             self._fresh += int(lag <= 15)
             self._state = "receiving"
         return True
+
+    def audit_samples(self):
+        with self._lock:
+            return [dict(sample) for sample in self._samples]
 
     def snapshot(self, now=None):
         now = now or datetime.now(timezone.utc)
