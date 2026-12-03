@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch, Mock
 from datetime import datetime, timezone, timedelta
-from telegram_alerts import notify_research, send_text, notify_group_events, discover_group, notify_prealert, expire_prealerts
+from telegram_alerts import format_telegram_html, notify_research, send_text, notify_group_events, discover_group, notify_prealert, expire_prealerts
 from research import create_trials
 
 class TelegramTests(unittest.TestCase):
@@ -169,3 +169,25 @@ class TelegramTests(unittest.TestCase):
             self.assertIn(ref,sender.call_args.args[0])
             self.assertIn("NÃO cancela outros sinais confirmados",sender.call_args.args[0])
             self.assertNotIn("Cancelado:",sender.call_args.args[0])
+
+    def test_professional_html_escapes_dynamic_values(self):
+        message="✅ TRADER AI PRO | SINAL CONFIRMADO\n💱 Ativo: EUR/USD <test> & x\n⚠️ Pesquisa/demo"
+        rendered=format_telegram_html(message)
+        self.assertIn("<b>✅ TRADER AI PRO | SINAL CONFIRMADO</b>",rendered)
+        self.assertIn("<b>💱 Ativo:</b> EUR/USD &lt;test&gt; &amp; x",rendered)
+        self.assertIn("<i>⚠️ Pesquisa/demo</i>",rendered)
+        self.assertNotIn("<test>",rendered)
+        self.assertEqual(format_telegram_html("plain <text>"),"plain &lt;text&gt;")
+
+    def test_html_delivery_preserves_reply_identity(self):
+        session=Mock()
+        session.post.return_value.status_code=200
+        session.post.return_value.json.return_value={"ok":True,"result":{"message_id":42,"chat":{"id":-100123}}}
+        capture={}
+        with patch.dict(os.environ,{"TELEGRAM_BOT_TOKEN":"test","TELEGRAM_CHAT_ID":"-100123"}):
+            self.assertEqual(send_text("🟢 TRADER AI PRO | GREEN\n💱 Ativo: EUR/USD",session,capture=capture,reply_to={"message_id":41,"chat_id":"-100123"}),"sent")
+        payload=session.post.call_args.kwargs["json"]
+        self.assertEqual(payload["parse_mode"],"HTML")
+        self.assertIn("<b>",payload["text"])
+        self.assertEqual(payload["reply_parameters"]["message_id"],41)
+        self.assertEqual(capture,{"message_id":42,"chat_id":"-100123"})
