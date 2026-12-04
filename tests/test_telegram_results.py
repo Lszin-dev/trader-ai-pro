@@ -102,9 +102,9 @@ class ResultTests(unittest.TestCase):
         for status,word in (("ACERTO","🟢 GREEN SIMULADO"),("ERRO","🔴 RED SIMULADO")):
             msg=list(result_messages(self.receipt,[dict(self.row,status=status)]))[0][1]
             self.assertIn(word,msg.splitlines()[0])
-            self.assertIn("IQ Option: RESULTADO NÃO VERIFICADO",msg)
-            self.assertIn("Fonte: Twelve Data",msg)
-            self.assertIn("não STR/liquidação",msg)
+            self.assertIn("IQ Option: não verificado",msg)
+            self.assertIn("Twelve Data/demo",msg)
+            self.assertLessEqual(len(msg.splitlines()),8)
         report=daily_message(date(2026,12,3),[self.row])
         self.assertIn("RELATÓRIO SIMULADO",report.splitlines()[0])
         self.assertIn("IQ Option não verificada",report)
@@ -115,7 +115,7 @@ class ResultTests(unittest.TestCase):
         receipt=dict(self.receipt,members=[["conservador",self.obs],["equilibrado",self.obs]])
         rows=[self.row,dict(self.row,strategy_version="experimental-balanced-v1")]
         msg=list(result_messages(receipt,rows))[0][1]
-        self.assertEqual(msg.count("Preço de referência:"),1)
+        self.assertEqual(msg.count("Preço:"),1)
         self.assertIn("Conservadora, Equilibrada",msg)
         self.assertIn("GREEN SIMULADO",msg.splitlines()[0])
 
@@ -127,4 +127,11 @@ class ResultTests(unittest.TestCase):
         self.assertNotIn("GREEN",msg.splitlines()[0])
         self.assertIn("GREEN SIMULADO",msg)
         self.assertIn("RED SIMULADO",msg)
-        self.assertEqual(msg.count("Preço de referência:"),2)
+        self.assertEqual(msg.count("Preço:"),2)
+
+    def test_card_is_single_reply_with_caption(self):
+        link={"message_id":42,"chat_id":"-100123"}
+        message=list(result_messages(self.receipt,[self.row]))[0][1]
+        with patch("telegram_results.send_result_card",return_value="sent") as card:
+            self.assertEqual(send_result_reply(message,dict(self.receipt,telegram_message=link)),"sent")
+            card.assert_called_once_with(message,"GREEN",reply_to=link)
