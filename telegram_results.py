@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone, timedelta, date, time as clock
 from zoneinfo import ZoneInfo
 from telegram_alerts import enabled, group_configured, send_text, PROFILE_NAMES
+from quality_audit import signed_pips
 
 logger = logging.getLogger(__name__)
 TABLE = "telegram_delivery_v1"
@@ -114,6 +115,9 @@ def result_messages(receipt, rows):
                     lines.append(f"{STATUS[status]} — {label}")
                 if status!="SEM_DADOS":
                     lines.append(f"Preço de referência: {entry_price} → {final_price}")
+                    move = signed_pips(receipt["asset"],receipt["direction"],entry_price,final_price)
+                    if move is not None:
+                        lines.append(f"Margem direcional: {move:+.2f} pip" + (" • ⚠️ margem pequena" if abs(move)<=0.5 else ""))
             lines.extend(["",f"🔎 Sinal: #{receipt['reference']}",
                           "⚠️ IQ Option: RESULTADO NÃO VERIFICADO",
                           "Preços de abertura dos candles, não STR/liquidação da corretora."])
@@ -127,8 +131,11 @@ def daily_message(day,rows):
     # Same provider, asset, direction, entry and expiry = one observation.
     # Conflicting profile outcomes are explicitly excluded from the decisive count.
     distinct = defaultdict(set)
+    margins = defaultdict(set)
     for r in rows:
-        distinct[(r["provider"],r["ativo"],r["direction"],_iso(r["entry_at"]),r["expiration_minutes"])].add(r["status"])
+        key = (r["provider"],r["ativo"],r["direction"],_iso(r["entry_at"]),r["expiration_minutes"])
+        distinct[key].add(r["status"])
+        margins[key].add(signed_pips(r["ativo"],r["direction"],r.get("entry_price"),r.get("final_price")))
     dedup = Counter(next(iter(statuses)) if len(statuses)==1 else "DIVERGENTE" for statuses in distinct.values())
     n = dedup["ACERTO"]+dedup["ERRO"]
     dedup_rate = f"{100*dedup['ACERTO']/n:.1f}%" if n else "N/D"
@@ -147,6 +154,17 @@ def daily_message(day,rows):
              f"Pendentes: {counts['PENDENTE']} | Sem dados: {counts['SEM_DADOS']}",
              f"Assertividade simulada (acertos / decisões): {rate}","",
              "📋 DETALHAMENTO POR PRAZO"]
+    lines.extend(["","📊 CALL / PUT POR EXPIRAÇÃO • sem duplicações"])
+    directional = defaultdict(Counter)
+    for key,statuses in distinct.items():
+        directional[(key[2],key[4])][next(iter(statuses)) if len(statuses)==1 else "DIVERGENTE"] += 1
+    for (direction,expiry),c in sorted(directional.items()):
+        decisive_count=c["ACERTO"]+c["ERRO"]
+        pct=f"{100*c['ACERTO']/decisive_count:.1f}%" if decisive_count else "N/D"
+        lines.append(f"{direction} M{expiry}: {c['ACERTO']}G / {c['ERRO']}R / {c['EMPATE']} empate / {c['PENDENTE']} pend. / {c['SEM_DADOS']} s/d / {c['DIVERGENTE']} div. • {pct}")
+    comparable=[key for key,ss in distinct.items() if len(ss)==1 and next(iter(ss)) in ("ACERTO","ERRO") and len(margins[key])==1 and None not in margins[key]]
+    small=sum(abs(next(iter(margins[key])))<=0.5 for key in comparable)
+    lines.append(f"⚠️ Margem até 0,5 pip: {small}/{len(comparable)} decisões com margem comparável (diagnóstico, não altera GREEN/RED).")
     reverse = {v:PROFILE_NAMES[k] for k,v in VERSIONS.items()}
     buckets = defaultdict(Counter)
     for r in rows:
