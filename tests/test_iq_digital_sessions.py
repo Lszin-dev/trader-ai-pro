@@ -1,7 +1,7 @@
 import unittest
-from datetime import datetime,timezone
+from datetime import datetime,timezone,timedelta
 from iq_digital_sessions import load_schedule,market_status,can_schedule,due_events
-from telegram_market import closing_message
+from telegram_market import closing_message,preparation_message,DAILY_PREPARATION
 
 class SessionTests(unittest.TestCase):
     def setUp(self):
@@ -26,3 +26,11 @@ class SessionTests(unittest.TestCase):
         msg=closing_message(a,b,[r,r])
         self.assertIn("1 GREEN",msg)
         self.assertIn("IQ Option não verificada",msg)
+
+    def test_daily_preparation_rotation(self):
+        start=datetime(2026,12,4,12,tzinfo=timezone.utc)
+        messages=[preparation_message(start+timedelta(days=i)) for i in range(len(DAILY_PREPARATION))]
+        phrases=[message.splitlines()[2] for message in messages]
+        self.assertEqual(len(set(phrases)),len(DAILY_PREPARATION))
+        self.assertEqual(preparation_message(start),preparation_message(start))
+        self.assertTrue(all("Pesquisa/demo" in message for message in messages))
