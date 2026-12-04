@@ -55,14 +55,15 @@ def can_schedule(now=None, entry=None, expiry=5, calendar=None):
 def due_events(now=None, calendar=None):
     current=stamp(now or datetime.now(timezone.utc))
     cal=load_schedule() if calendar is None else calendar
-    if not cal or not cal[0]<=current<cal[1]:
+    if not cal or not cal[0]<=current<cal[1]+timedelta(minutes=30):
         return []
     events=[]
-    for a,b in cal[2]:
-        if a-timedelta(minutes=10)<=current<a:
+    for i,(a,b) in enumerate(cal[2]):
+        if current<cal[1] and a-timedelta(minutes=10)<=current<a:
             events.append(("preopen",a,b))
         if a<=current<min(b,a+timedelta(minutes=10)):
             events.append(("open",a,b))
-        if b<=current<b+timedelta(minutes=30):
+        next_open=cal[2][i+1][0] if i+1<len(cal[2]) else b+timedelta(minutes=30)
+        if b<=current<min(next_open,b+timedelta(minutes=30)):
             events.append(("close",a,b))
     return events
