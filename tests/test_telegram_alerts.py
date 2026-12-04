@@ -48,11 +48,11 @@ class TelegramTests(unittest.TestCase):
         sender.assert_called_once()
         message = sender.call_args.args[0]
         self.assertIn("Equilibrada, Exploratória", message)
-        self.assertIn("Entrada estimada (demo): 30/11 · 09:01:00", message)
-        self.assertIn("Vencimento M1: 30/11 · 09:02:00", message)
-        self.assertIn("Vencimento M5: 30/11 · 09:06:00", message)
-        self.assertIn("após esse horário, descarte", message)
-        self.assertIn("sincronização com a IQ Option não verificada", message)
+        self.assertIn("Entrada: 30/11 · 09:01:00", message)
+        self.assertIn("M1: 09:02:00", message)
+        self.assertIn("M5: 09:06:00", message)
+        self.assertIn("Descarte após a entrada", message)
+        self.assertIn("IQ Option não validada", message)
 
     def test_group_minimum_lead_and_midnight_rollover(self):
         now = datetime(2026,12,1,2,58,40,tzinfo=timezone.utc)
@@ -64,9 +64,9 @@ class TelegramTests(unittest.TestCase):
             sender.assert_not_called()
             self.assertEqual(notify_group_events([event], now.replace(second=50), sender), "sent")
         message = sender.call_args.args[0]
-        self.assertIn("Entrada estimada (demo): 30/11 · 23:59:00", message)
-        self.assertIn("Vencimento M1: 01/12 · 00:00:00", message)
-        self.assertIn("Vencimento M5: 01/12 · 00:04:00", message)
+        self.assertIn("Entrada: 30/11 · 23:59:00", message)
+        self.assertIn("M1: 01/12 00:00:00", message)
+        self.assertIn("M5: 01/12 00:04:00", message)
 
     def test_explicit_group_pairing(self):
         session=Mock()
