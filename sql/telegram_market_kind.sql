@@ -1,0 +1,1 @@
+alter table public.telegram_delivery_v1 drop constraint telegram_delivery_v1_kind_check, add constraint telegram_delivery_v1_kind_check check (kind in ('signal','result','daily','market'));
