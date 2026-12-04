@@ -1,0 +1,68 @@
+"""Date-bounded, fail-closed IQ Digital session calendar. Not a live broker feed."""
+import os
+import json
+from datetime import datetime, timezone, timedelta
+from sessions_config import SCHEDULE
+
+def stamp(value):
+    t=datetime.fromisoformat(value.replace("Z","+00:00")) if isinstance(value,str) else value
+    if not isinstance(t,datetime) or t.tzinfo is None:
+        raise ValueError("Timestamp requires timezone")
+    return t.astimezone(timezone.utc)
+
+def load_schedule(config=None):
+    try:
+        if config is None:
+            raw=os.getenv("IQ_DIGITAL_SESSIONS_JSON","").strip()
+            config=json.loads(raw) if raw else SCHEDULE
+        if not isinstance(config,dict) or config.get("instrument")!="EURUSD-op Digital":
+            return None
+        begin,end=stamp(config["valid_from"]),stamp(config["valid_until"])
+        if not timedelta(0)<end-begin<=timedelta(days=8):
+            return None
+        windows=sorted((stamp(a),stamp(b)) for a,b in config["windows"])
+        if any(not begin<=a<b<=end for a,b in windows):
+            return None
+        if any(windows[i][0]<=windows[i-1][1] for i in range(1,len(windows))):
+            return None # overlapping or touching intervals must be merged explicitly
+        return begin,end,windows
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
+        return None
+
+def market_status(now=None, calendar=None):
+    current=stamp(now or datetime.now(timezone.utc))
+    cal=load_schedule() if calendar is None else calendar
+    if not cal or not cal[0]<=current<cal[1]:
+        return {"state":"unknown","open":False,"broker_live_verified":False,
+                "reason":"Agenda atual EURUSD-op Digital não confirmada; novos sinais pausados."}
+    for a,b in cal[2]:
+        if a<=current<b:
+            return {"state":"scheduled_open","open":True,"start":a.isoformat(),"end":b.isoformat(),
+                    "broker_live_verified":False,"reason":"Dentro da janela cadastrada; disponibilidade ao vivo não verificada."}
+    return {"state":"scheduled_closed","open":False,"broker_live_verified":False,
+            "reason":"Fora da janela cadastrada do EURUSD-op Digital."}
+
+def can_schedule(now=None, entry=None, expiry=5, calendar=None):
+    current=stamp(now or datetime.now(timezone.utc))
+    st=market_status(current,calendar)
+    if not st["open"] or expiry not in (1,5):
+        return False
+    future=stamp(entry) if entry is not None else current.replace(second=0,microsecond=0)+timedelta(minutes=1)
+    # Both paired horizons must fit entirely in the same interval; do not allow
+    # a settlement on the exact closing boundary.
+    return current<future and future+timedelta(minutes=expiry)<stamp(st["end"])
+
+def due_events(now=None, calendar=None):
+    current=stamp(now or datetime.now(timezone.utc))
+    cal=load_schedule() if calendar is None else calendar
+    if not cal or not cal[0]<=current<cal[1]:
+        return []
+    events=[]
+    for a,b in cal[2]:
+        if a-timedelta(minutes=10)<=current<a:
+            events.append(("preopen",a,b))
+        if a<=current<min(b,a+timedelta(minutes=10)):
+            events.append(("open",a,b))
+        if b<=current<b+timedelta(minutes=30):
+            events.append(("close",a,b))
+    return events
