@@ -7,7 +7,7 @@ import math
 import pandas as pd
 from reliability import advance_confirmation, should_revalidate, validate_ohlc
 from reversal_lab import reversal_features
-from iq_digital_sessions import can_schedule, market_status
+from iq_digital_sessions import can_schedule_forex as can_schedule, forex_session_status as market_status
 from telegram_results import _client,_send_once,_iso,_local,_pages,TZ
 from telegram_alerts import enabled,group_configured,send_text
 import logging
