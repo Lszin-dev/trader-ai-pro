@@ -228,7 +228,7 @@ def notify_group_events(events, now=None, sender=None, pending=None, receipt=Non
             end_5m = (entry + timedelta(minutes=5)).astimezone(tz).strftime("%d/%m · %H:%M:%S")
             short=lambda stamp: stamp.astimezone(tz).strftime("%H:%M:%S") if stamp.astimezone(tz).date()==entry.astimezone(tz).date() else stamp.astimezone(tz).strftime("%d/%m %H:%M:%S")
             arrow = "📈" if direction=="CALL" else "📉"
-            lines = ["✅ TRADER AI PRO | CONFIRMADO",
+            lines = ["✅ TRADER AI PRO | DIGITAL CONFIRMADO",
                      f"{arrow} {asset.replace('FOREX:','')} • {direction} • M1 + M5",
                      f"Entrada: {local} (BRT)",
                      f"M1: {short(entry+timedelta(minutes=1))} | M5: {short(entry+timedelta(minutes=5))}",
@@ -308,7 +308,7 @@ def notify_prealert(asset, candidates, confirmed, minimum, candle_closed_at,
             key = (asset,direction)
             preview = {"id":preview_id,"created":current,"deadline":deadline,"profiles":set(profiles)}
             arrow = "📈" if direction == "CALL" else "📉"
-            lines = ["🟡 TRADER AI PRO | PRÉ-ALERTA",
+            lines = ["🟡 TRADER AI PRO | DIGITAL PRÉ-ALERTA",
                      f"{arrow} {asset.replace('FOREX:','')} • {direction}",
                      f"Perfis: {', '.join(sorted(PROFILE_NAMES[p] for p in profiles))}",
                      f"Prazo: {valid_until} (BRT) • #{preview_id}",
@@ -364,7 +364,7 @@ def expire_prealerts(now=None, sender=None, pending=None, force=False):
                 reason = ("⏰ Prazo do pré-alerta expirou antes do novo sinal."
                           f"\n🆕 Sinal posterior independente: #{preview['later_signal_reference']}")
             deadline = preview["deadline"].astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m %H:%M:%S")
-            lines = ["⚪ TRADER AI PRO | PRÉ-ALERTA ENCERRADO",
+            lines = ["⚪ TRADER AI PRO | DIGITAL PRÉ-ALERTA ENCERRADO",
                      f"{asset.replace('FOREX:','')} • {direction} • #{preview['id']}",
                      f"Prazo: {deadline} (BRT)",reason,
                      "Este encerramento NÃO cancela outros sinais confirmados."]
