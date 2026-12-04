@@ -5,7 +5,7 @@ import time
 from collections import Counter, defaultdict
 from datetime import datetime, timezone, timedelta, date, time as clock
 from zoneinfo import ZoneInfo
-from telegram_alerts import enabled, group_configured, send_text, PROFILE_NAMES
+from telegram_alerts import enabled, group_configured, send_text, PROFILE_NAMES, send_result_card
 from quality_audit import signed_pips
 
 logger = logging.getLogger(__name__)
@@ -64,6 +64,10 @@ def send_result_reply(message, receipt):
     original=receipt.get("telegram_message")
     if not original:
         return send_text(message+"\n📎 Referência textual: mensagem original sem vínculo disponível.")
+    header=message.splitlines()[0] if message else ""
+    status="GREEN" if header=="TRADER AI PRO | 🟢 GREEN SIMULADO" else "RED" if header=="TRADER AI PRO | 🔴 RED SIMULADO" else None
+    if status:
+        return send_result_card(message,status,reply_to=original)
     return send_text(message, reply_to=original)
 
 def _send_once(db,key,kind,message,sender):
@@ -97,10 +101,12 @@ def result_messages(receipt, rows):
                 continue
             statuses = {r["status"] for _,r in matched}
             title = STATUS[next(iter(statuses))] if len(statuses)==1 else "⚠️ RESULTADOS POR PERFIL • SIMULAÇÃO"
-            lines = [f"TRADER AI PRO | {title}","📊 Fonte: Twelve Data • pesquisa/demo",
-                     "",f"💱 {receipt['asset'].replace('FOREX:','')} • {receipt['direction']} • M{expiry}",
-                     f"🕒 Entrada: {_local(receipt['entry'])} (Brasília)",
-                     f"⌛ Vencimento: {_local(matched[0][1]['target_at'])}",""]
+            start_local=_local(receipt["entry"])
+            end_local=_local(matched[0][1]["target_at"])
+            end_display=end_local[6:] if start_local[:5]==end_local[:5] else end_local
+            lines = [f"TRADER AI PRO | {title}",
+                     f"💱 {receipt['asset'].replace('FOREX:','')} • {receipt['direction']} • M{expiry}",
+                     f"🕒 {start_local} → {end_display} (BRT)"]
             # Share a price line only when status and both prices are identical.
             # Keep all profile names, even when their observations agree.
             groups = defaultdict(list)
@@ -114,13 +120,12 @@ def result_messages(receipt, rows):
                 else:
                     lines.append(f"{STATUS[status]} — {label}")
                 if status!="SEM_DADOS":
-                    lines.append(f"Preço de referência: {entry_price} → {final_price}")
+                    lines.append(f"Preço: {entry_price} → {final_price}")
                     move = signed_pips(receipt["asset"],receipt["direction"],entry_price,final_price)
                     if move is not None:
-                        lines.append(f"Margem direcional: {move:+.2f} pip" + (" • ⚠️ margem pequena" if abs(move)<=0.5 else ""))
-            lines.extend(["",f"🔎 Sinal: #{receipt['reference']}",
-                          "⚠️ IQ Option: RESULTADO NÃO VERIFICADO",
-                          "Preços de abertura dos candles, não STR/liquidação da corretora."])
+                        lines.append(f"Margem: {move:+.2f} pip" + (" ⚠️ pequena" if abs(move)<=0.5 else ""))
+            lines.extend([f"#{receipt['reference'][:12]} • Twelve Data/demo",
+                          "⚠️ IQ Option: não verificado."])
             yield expiry,"\n".join(lines)
 
 def daily_message(day,rows):
