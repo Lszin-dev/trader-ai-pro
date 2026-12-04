@@ -108,7 +108,7 @@ def result_messages(receipt, rows):
             end_local=_local(matched[0][1]["target_at"])
             end_display=end_local[6:] if start_local[:5]==end_local[:5] else end_local
             lines = [f"TRADER AI PRO | {title}",
-                     f"💱 {receipt['asset'].replace('FOREX:','')} • {receipt['direction']} • M{expiry}",
+                     f"💱 DIGITAL • {receipt['asset'].replace('FOREX:','')} • {receipt['direction']} • M{expiry}",
                      f"🕒 {start_local} → {end_display} (BRT)"]
             # Share a price line only when status and both prices are identical.
             # Keep all profile names, even when their observations agree.
@@ -147,7 +147,7 @@ def daily_message(day,rows):
     dedup = Counter(next(iter(statuses)) if len(statuses)==1 else "DIVERGENTE" for statuses in distinct.values())
     n = dedup["ACERTO"]+dedup["ERRO"]
     dedup_rate = f"{100*dedup['ACERTO']/n:.1f}%" if n else "N/D"
-    lines = ["📊 TRADER AI PRO | RELATÓRIO SIMULADO","━━━━━━━━━━━━━━","⚠️ Fonte Twelve Data • IQ Option não verificada",
+    lines = ["📊 TRADER AI PRO | RELATÓRIO SIMULADO • DIGITAL","━━━━━━━━━━━━━━","⚠️ Fonte Twelve Data • IQ Option não verificada",
              f"📅 {day:%d/%m/%Y} — Brasília","",
              "📊 DESEMPENHO SEM DUPLICAÇÕES",
              f"🎯 Oportunidades distintas: {unique}",
