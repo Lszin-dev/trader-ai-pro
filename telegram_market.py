@@ -5,7 +5,8 @@ import time
 from collections import Counter
 from iq_digital_sessions import due_events, market_status
 from telegram_alerts import enabled,group_configured,send_text
-from telegram_results import _client,_rows,_send_once,TZ,_iso
+from telegram_results import _client,_rows,_send_once,TZ,_iso,daily_message
+from forex_paper import daily_forex_message,forex_day_rows
 
 logger=logging.getLogger(__name__)
 _LAST_POLL=None
@@ -49,6 +50,36 @@ def closing_message(start,end,rows):
                   "Disciplina também é saber encerrar."])
     return "\n".join(lines)
 
+def midnight_reports(current,client=None,sender=None):
+    local=current.astimezone(TZ)
+    if local.hour!=0:
+        return
+    end=local.replace(hour=0,minute=0,second=0,microsecond=0)
+    begin=end-timedelta(days=1)
+    day=begin.date()
+    keys=("market:midnight:"+day.isoformat(),"daily:"+day.isoformat(),"market:forex-daily:"+day.isoformat())
+    if all(key in _HANDLED for key in keys):
+        return
+    db=client or _client()
+    deliver=sender or send_text
+    for i,key in enumerate(keys):
+        if key in _HANDLED:
+            continue
+        if db.table("telegram_delivery_v1").select("delivery_key").eq("delivery_key",key).limit(1).execute().data:
+            _HANDLED.add(key)
+            continue
+        if i==0:
+            message="🌙 TRADER AI PRO | ENCERRAMENTO DIÁRIO\n00h00 Brasília • Digital e Forex pausados até próxima abertura cadastrada do Digital.\nA avaliação de observações anteriores continua; sem novos sinais durante a pausa."
+        elif i==1:
+            rows=[r for r in _rows(db,begin-timedelta(minutes=1),end)
+                  if _iso(begin)<=_iso(r["entry_at"])<_iso(end)]
+            message=daily_message(day,rows)+"\nBalanço à meia-noite; pendências podem ser concluídas depois."
+        else:
+            message=daily_forex_message(day,forex_day_rows(db,begin,end))
+        _send_once(db,key,"daily" if i==1 else "market",message,deliver)
+        _HANDLED.add(key)
+        logger.info("Telegram encerramento diário: %s",i)
+
 def poll_market_notices(now=None,client=None,sender=None):
     global _LAST_POLL
     if not enabled() or (sender is None and not group_configured()):
@@ -59,6 +90,7 @@ def poll_market_notices(now=None,client=None,sender=None):
     _LAST_POLL=tick
     current=now or datetime.now(timezone.utc)
     try:
+        midnight_reports(current,client,sender)
         events=due_events(current)
         # Missing/expired schedule: one clear pause notice per local date.
         if market_status(current)["state"]=="unknown" and not events:
@@ -92,7 +124,7 @@ def poll_market_notices(now=None,client=None,sender=None):
                     _HANDLED.add(key)
                     continue
             elif kind=="open":
-                message=f"🔔 TRADER AI PRO | SESSÃO PREVISTA INICIADA\nEURUSD Digital • até {b.astimezone(TZ):%d/%m %H:%M} BRT.\nMonitor pronto para analisar; aguarde critérios técnicos.\nAgenda cadastrada, abertura ao vivo não verificada. Demo."
+                message=f"🔔 TRADER AI PRO | SESSÃO PREVISTA INICIADA\nEURUSD Digital • até {b.astimezone(TZ):%d/%m %H:%M} BRT.\nDigital e Forex: monitoramento de pesquisa; aguarde critérios técnicos.\nAgenda cadastrada, abertura ao vivo não verificada. Demo."
             else:
                 rows=_rows(db,a-timedelta(minutes=1),current+timedelta(seconds=1))
                 message=closing_message(a,b,rows)
