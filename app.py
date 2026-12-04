@@ -163,6 +163,8 @@ def monitor(advanced):
     c2.metric("Sessão Digital",market_label)
     c3.metric("Último ciclo",stamp(w.get("ultimo_ciclo"),True))
     c4.metric("Provedor",str(row.get("provider","—")).upper())
+    if session.get("start") and session.get("end"):
+        st.caption("Janela cadastrada: "+stamp(session["start"])+" → "+stamp(session["end"])+" BRT · abertura ao vivo não verificada.")
     if not healthy:
         st.error("Motor sem atualização confiável. Nenhuma leitura atual pode ser confirmada.")
     elif not fresh:
@@ -500,8 +502,7 @@ if section=="Mercado":
 elif section=="Desempenho":
     dual_performance(model.lower(),advanced)
     if advanced and model=="Digital":
-        with st.expander("Estratégias e histórico legado"):
-            performance()
+        performance()
 elif section=="Laboratórios":
     laboratories(advanced)
 elif section=="Validação":
