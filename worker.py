@@ -19,6 +19,8 @@ from data_feed import ATIVOS, get_market_data
 from entry_validation import validate_entry_quote
 from indicators import calculate_indicators
 from market_guard import forex_market_status
+from iq_digital_sessions import market_status as digital_status, can_schedule
+from telegram_market import poll_market_notices
 from monitor_state import salvar_estado_monitoramento
 from strategy import analyze_market
 from reliability import advance_confirmation, closed_five_minute, validate_ohlc, should_revalidate
@@ -49,7 +51,7 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
 LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
-WORKER_REVISION = "2026-12-03-telegram-compact-v16"
+WORKER_REVISION = "2026-12-03-iq-digital-sessions-v17"
 _TELEGRAM_DISCOVERED = False
 STREAM_ENABLED = os.getenv("TWELVE_DATA_STREAM_ENABLED", "true").lower() == "true"
 _STREAM = None
@@ -312,6 +314,24 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
             except Exception:
                 logger.exception("Falha ao avaliar pesquisa; monitoramento continua.")
                 research_details["error"] = "Falha na avaliação da pesquisa."
+        # Settlement remains independent of the broker schedule. New research and
+        # notifications require a valid window, including both future expirations.
+        if not can_schedule():
+            _CANDIDATE_STATE.clear()
+            _SHADOW_STATES.clear()
+            _REVALIDATION_CACHE.clear()
+            session = digital_status()
+            reason = session["reason"] if not session["open"] else "Próximo vencimento M5 não cabe na sessão cadastrada."
+            outcome = {"asset":asset_key,"status":"observed","signal":"AGUARDAR",
+                       "reason":reason,"details":{"market_open":False,"digital_session":session,"research":research_details}}
+            _persist_state("twelvedata",outcome,data_1m)
+            if RESEARCH_ENABLED and os.getenv("LAB_HORIZONS_ENABLED","true").lower()=="true":
+                try:
+                    from expiry_lab import run_lab_cycle
+                    run_lab_cycle(asset_key,data_1m,[],{},samples=_STREAM.audit_samples() if _STREAM is not None and _STREAM.symbol==symbol.upper() else ())
+                except Exception:
+                    logger.warning("Laboratório: avaliação pendente indisponível.")
+            return outcome
         outcome = _analyze_frames(asset_key, data_1m)
         streak, advanced = _update_candidate_streak(asset_key, outcome["signal"], data_1m.index[-1])
         outcome["details"]["candidate_confirmations"] = streak
@@ -330,7 +350,7 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                             and 0 <= (pd.Timestamp(observed) - (data_1m.index[-1] + pd.Timedelta(minutes=1))).total_seconds() <= 150):
                             rows = create_trials("twelvedata", asset_key, data_1m.index[-1], observed, outcome["signal"],
                                 outcome["details"]["technical_score"], {"metrics": outcome["details"]["metrics"], "checks": outcome["details"]["checks"], "confirmations": streak})
-                            inserted = record_trials(rows).data or []
+                            inserted = record_trials(rows).data or [] if can_schedule(observed,rows[0]["entry_at"]) and can_schedule(entry=rows[0]["entry_at"]) else []
                             research_details["recorded"] = bool(inserted)
                             if len(inserted) == 2:
                                 _CANDIDATE_STATE[asset_key]["revalidated"] = True
@@ -379,7 +399,7 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                                       _DAILY_BUDGET.snapshot()["estimated_credits"] + 12 < _DAILY_BUDGET.snapshot()["budget_limit"]):
                         quote = _revalidate_twelvedata(feed, symbol, asset_key + ":shadow")
                     events = register_profiles(_SHADOW_STATES, asset_key, profiles, diagnostics,
-                                               data_1m.index[-1], quote)
+                                               data_1m.index[-1], quote) if can_schedule() else []
                     if events:
                         research_details["experimental_events"] = events
                         telegram_events.extend(dict(item, asset=asset_key) for item in events)
@@ -399,6 +419,7 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                     research_details["source_integrity"] = {"state":"unavailable","broker_verified":False}
         outcome["details"]["research"] = research_details
         _persist_state("twelvedata", outcome, data_1m)
+        telegram_events = [event for event in telegram_events if can_schedule(entry=event["entry_at"])]
         if telegram_events:
             delivery = notify_group_events(telegram_events, receipt=record_signal_receipt)
             logger.info("Telegram: %s; observações novas=%s.", delivery, len(telegram_events))
@@ -412,7 +433,7 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                                  research_details.get("experimental_quote_state"))
             preview = notify_prealert(asset_key, candidates, telegram_events,
                                      MIN_CANDIDATE_CONFIRMATIONS,
-                                     (data_1m.index[-1] + pd.Timedelta(minutes=1)).to_pydatetime())
+                                     (data_1m.index[-1] + pd.Timedelta(minutes=1)).to_pydatetime()) if can_schedule() else "no_preview"
             if preview not in ("no_preview","disabled"):
                 logger.info("Telegram pré-alerta: %s", preview)
         # Isolated experiment, after all official messages; never feeds back into strategy.
@@ -566,7 +587,9 @@ def main():
     if telegram_enabled() and group_configured() and os.getenv("TELEGRAM_TEST_ON_START","false").lower()=="true":
         logger.info("Telegram teste: %s",send_text("🔔 TRADER AI PRO | Teste de notificação. Nenhuma operação realizada."))
     while RUNNING:
-        expiry = expire_prealerts()
+        if ACTIVE_PROVIDER == "twelvedata":
+            poll_market_notices()
+        expiry = expire_prealerts(force=ACTIVE_PROVIDER=="twelvedata" and not can_schedule())
         if expiry not in ("no_expired","disabled_or_unconfigured"):
             logger.info("Telegram encerramento: %s", expiry)
         started = time.monotonic()
@@ -599,7 +622,9 @@ def main():
         for _ in range(wait_seconds):
             if not RUNNING:
                 break
-            expiry = expire_prealerts()
+            if ACTIVE_PROVIDER == "twelvedata":
+                poll_market_notices()
+            expiry = expire_prealerts(force=ACTIVE_PROVIDER=="twelvedata" and not can_schedule())
             if expiry not in ("no_expired","disabled_or_unconfigured"):
                 logger.info("Telegram encerramento: %s", expiry)
             time.sleep(1)
