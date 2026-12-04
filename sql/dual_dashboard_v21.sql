@@ -74,7 +74,7 @@ begin
  when t.kind='signal' then 'Digital • observações' when t.kind='result' then 'Digital • resultados'
  when t.kind='daily' then 'Digital • relatórios' else 'Sessões e preparação' end category,
  t.state,count(*) n from periods p join public.telegram_delivery_v1 t on t.created_at>=p.begin_at group by 1,2,3),
- audit as (select p.name period,count(*) cycles,count(*) filter(where a.status='error') errors,
+ audit as (select p.name period,count(a.observed_at) cycles,count(*) filter(where a.status='error') errors,
  count(*) filter(where a.diagnostics#>>'{research,source_integrity,state}'='observed') quote_audits,
  max(case when a.diagnostics#>>'{research,source_integrity,max_ws_vs_open_pips}' ~ '^[0-9]+(\.[0-9]+)?$' then (a.diagnostics#>>'{research,source_integrity,max_ws_vs_open_pips}')::numeric end) max_open_pips
  from periods p left join trader_diagnostics.cycle_audit a on a.observed_at>=p.begin_at and a.provider='twelvedata' and a.ativo='FOREX:EURUSD'
