@@ -398,8 +398,9 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                     if not quote and ((_STREAM is not None and _STREAM.current() is not None) or
                                       _DAILY_BUDGET.snapshot()["estimated_credits"] + 12 < _DAILY_BUDGET.snapshot()["budget_limit"]):
                         quote = _revalidate_twelvedata(feed, symbol, asset_key + ":shadow")
+                    shadow_now = datetime.now(timezone.utc)
                     events = register_profiles(_SHADOW_STATES, asset_key, profiles, diagnostics,
-                                               data_1m.index[-1], quote) if can_schedule() else []
+                                               data_1m.index[-1], quote, now=shadow_now) if can_schedule(shadow_now) else []
                     if events:
                         research_details["experimental_events"] = events
                         telegram_events.extend(dict(item, asset=asset_key) for item in events)
@@ -485,6 +486,9 @@ def scan_yahoo_asset(asset: str) -> Dict[str, object]:
 
 
 def _closed_market_cycle(totals: Dict[str, int], market: Dict[str, object]) -> None:
+    _CANDIDATE_STATE.clear()
+    _SHADOW_STATES.clear()
+    _REVALIDATION_CACHE.clear()
     for symbol in TWELVE_DATA_SYMBOLS:
         asset_key = f"FOREX:{symbol.replace('/', '')}"
         outcome = {
