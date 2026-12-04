@@ -21,6 +21,7 @@ from indicators import calculate_indicators
 from market_guard import forex_market_status
 from iq_digital_sessions import market_status as digital_status, can_schedule
 from telegram_market import poll_market_notices
+from forex_paper import STATE as FOREX_STATE, settle_and_notify as settle_forex, observe_forex
 from monitor_state import salvar_estado_monitoramento
 from strategy import analyze_market
 from reliability import advance_confirmation, closed_five_minute, validate_ohlc, should_revalidate
@@ -51,7 +52,7 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
 LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
-WORKER_REVISION = "2026-12-03-unique-daily-preparation-v19"
+WORKER_REVISION = "2026-12-03-dual-mode-paper-v20"
 _TELEGRAM_DISCOVERED = False
 STREAM_ENABLED = os.getenv("TWELVE_DATA_STREAM_ENABLED", "true").lower() == "true"
 _STREAM = None
@@ -298,6 +299,7 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
         alignment = {"state":"not_needed","wait_seconds":0}
         relevant_states = [_CANDIDATE_STATE.get(asset_key)] + [
             state for (asset, _), state in _SHADOW_STATES.items() if asset == asset_key]
+        relevant_states.append(FOREX_STATE.get(asset_key))
         pending = any(state and not state.get("revalidated") and int(state.get("count",0)) > 0
                       for state in relevant_states)
         if pending and _STREAM is not None and _STREAM.symbol == symbol.upper():
@@ -314,11 +316,17 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
             except Exception:
                 logger.exception("Falha ao avaliar pesquisa; monitoramento continua.")
                 research_details["error"] = "Falha na avaliação da pesquisa."
+        if RESEARCH_ENABLED:
+            try:
+                research_details["forex_settled"]=settle_forex(asset_key,data_1m)
+            except Exception:
+                logger.warning("Forex: avaliação experimental indisponível.")
         # Settlement remains independent of the broker schedule. New research and
         # notifications require a valid window, including both future expirations.
         if not can_schedule():
             _CANDIDATE_STATE.clear()
             _SHADOW_STATES.clear()
+            FOREX_STATE.clear()
             _REVALIDATION_CACHE.clear()
             session = digital_status()
             reason = session["reason"] if not session["open"] else "Próximo vencimento M5 não cabe na sessão cadastrada."
@@ -437,6 +445,13 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                                      (data_1m.index[-1] + pd.Timedelta(minutes=1)).to_pydatetime()) if can_schedule() else "no_preview"
             if preview not in ("no_preview","disabled"):
                 logger.info("Telegram pré-alerta: %s", preview)
+        if RESEARCH_ENABLED and can_schedule():
+            try:
+                forex_quote=_STREAM.current() if _STREAM is not None and _STREAM.symbol==symbol.upper() else None
+                logger.info("Forex pesquisa: %s",observe_forex(asset_key,data_1m,
+                    outcome["details"].get("direction_diagnostics") or {},forex_quote,LAST_SCHEDULED_INTERVAL_SECONDS+60))
+            except Exception:
+                logger.warning("Forex: pesquisa experimental indisponível; Digital preservado.")
         # Isolated experiment, after all official messages; never feeds back into strategy.
         if RESEARCH_ENABLED and os.getenv("LAB_HORIZONS_ENABLED","true").lower()=="true":
             try:
@@ -488,6 +503,7 @@ def scan_yahoo_asset(asset: str) -> Dict[str, object]:
 def _closed_market_cycle(totals: Dict[str, int], market: Dict[str, object]) -> None:
     _CANDIDATE_STATE.clear()
     _SHADOW_STATES.clear()
+    FOREX_STATE.clear()
     _REVALIDATION_CACHE.clear()
     for symbol in TWELVE_DATA_SYMBOLS:
         asset_key = f"FOREX:{symbol.replace('/', '')}"
@@ -610,7 +626,7 @@ def main():
             if (ACTIVE_PROVIDER == "twelvedata" and ADAPTIVE_SCAN_ENABLED
                     and not totals["errors"] and forex_market_status()["open"]):
                 pending = any(0 < int(state["count"]) < MIN_CANDIDATE_CONFIRMATIONS
-                              for state in list(_CANDIDATE_STATE.values()) + list(_SHADOW_STATES.values()))
+                              for state in list(_CANDIDATE_STATE.values()) + list(_SHADOW_STATES.values()) + list(FOREX_STATE.values()))
                 now = datetime.now(timezone.utc)
                 next_interval = adaptive_scan_interval(
                     _DAILY_BUDGET.snapshot(now), pending, now,
