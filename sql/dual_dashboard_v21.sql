@@ -79,8 +79,8 @@ begin
  max(case when a.diagnostics#>>'{research,source_integrity,max_ws_vs_open_pips}' ~ '^[0-9]+(\.[0-9]+)?$' then (a.diagnostics#>>'{research,source_integrity,max_ws_vs_open_pips}')::numeric end) max_open_pips
  from periods p left join trader_diagnostics.cycle_audit a on a.observed_at>=p.begin_at and a.provider='twelvedata' and a.ativo='FOREX:EURUSD'
  group by p.name),
- digital_daily as (select (entry_at at time zone 'America/Sao_Paulo')::date day,status,count(*) n from d where entry_at>=start_day-interval '29 days' group by 1,2),
- forex_daily as (select (entry_at at time zone 'America/Sao_Paulo')::date day,status,count(*) n,sum(net_pips) net_pips from public.forex_paper_v1 where entry_at>=start_day-interval '29 days' and entry_at<=now() group by 1,2)
+ digital_daily as (select (entry_at at time zone 'America/Sao_Paulo')::date as day,status,count(*) n from d where entry_at>=start_day-interval '29 days' group by 1,2),
+ forex_daily as (select (entry_at at time zone 'America/Sao_Paulo')::date as day,status,count(*) n,sum(net_pips) net_pips from public.forex_paper_v1 where entry_at>=start_day-interval '29 days' and entry_at<=now() group by 1,2)
  select jsonb_build_object(
  'day',(start_day at time zone 'America/Sao_Paulo')::date,
  'digital',coalesce((select jsonb_agg(to_jsonb(digital)) from digital),'[]'::jsonb),
