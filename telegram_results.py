@@ -70,9 +70,12 @@ def send_result_reply(message, receipt):
         return send_result_card(message,status,reply_to=original)
     return send_text(message, reply_to=original)
 
-def _send_once(db,key,kind,message,sender):
+def _send_once(db,key,kind,message,sender,*,payload=None):
     # Atomic unique-key claim before external side effect. No replay after ambiguous delivery.
-    claimed = db.table(TABLE).upsert({"delivery_key":key,"kind":kind,"state":"attempted"},
+    record={"delivery_key":key,"kind":kind,"state":"attempted"}
+    if payload is not None:
+        record["payload"]=payload
+    claimed = db.table(TABLE).upsert(record,
                                     on_conflict="delivery_key",ignore_duplicates=True).execute().data or []
     if not claimed:
         return "duplicate"
