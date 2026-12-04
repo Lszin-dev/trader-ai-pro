@@ -1,5 +1,6 @@
 """Optional Telegram notifications for newly persisted paper-research events."""
 import os
+import json
 import logging
 import re
 import hmac
@@ -82,6 +83,42 @@ def send_text(message, session=None, *, capture=None, reply_to=None):
         # Never log a request exception: its URL can contain the bot token.
         logger.warning("Telegram: entrega não confirmada; monitoramento continua.")
     return "unconfirmed"
+
+def send_result_card(message, status, session=None, *, reply_to=None):
+    """One photo with caption, not a sticker plus a second text message.
+    Fall back before transmission only; never repeat an ambiguous send.
+    """
+    if os.getenv("TELEGRAM_RESULT_CARDS_ENABLED","true").lower()!="true" or status not in ("GREEN","RED") or len(message)>900:
+        return send_text(message,session,reply_to=reply_to)
+    token=os.getenv("TELEGRAM_BOT_TOKEN","").strip()
+    chat=os.getenv("TELEGRAM_CHAT_ID","").strip()
+    if not token or not re.fullmatch(r"-[1-9][0-9]*",chat):
+        return "not_configured"
+    payload={"chat_id":chat,"caption":format_telegram_html(message),"parse_mode":"HTML",
+             "protect_content":"true","disable_notification":"false"}
+    if reply_to is not None:
+        if str(reply_to.get("chat_id"))!=chat:
+            return "wrong_group"
+        ident=reply_to.get("message_id")
+        if type(ident) is not int or ident<=0:
+            return "invalid_reply"
+        payload["reply_parameters"]=json.dumps({"message_id":ident,"allow_sending_without_reply":True})
+    try:
+        from telegram_card_art import result_card
+        image=result_card(status)
+    except Exception:
+        return send_text(message,session,reply_to=reply_to)
+    http=session if session is not None else requests
+    try:
+        response=http.post("https://api.telegram.org/bot"+token+"/sendPhoto",data=payload,
+                           files={"photo":("result.png",image,"image/png")},timeout=(3,8),allow_redirects=False)
+        if response.status_code==200 and response.json().get("ok") is True:
+            return "sent"
+        logger.warning("Telegram: cartão não confirmado (HTTP %s).",response.status_code)
+    except Exception:
+        logger.warning("Telegram: envio do cartão não confirmado.")
+    return "unconfirmed"
+
 
 def group_configured():
     return bool(os.getenv("TELEGRAM_BOT_TOKEN","").strip() and re.fullmatch(r"-[1-9][0-9]*",os.getenv("TELEGRAM_CHAT_ID","").strip()))
@@ -189,22 +226,19 @@ def notify_group_events(events, now=None, sender=None, pending=None, receipt=Non
             local = entry.astimezone(tz).strftime("%d/%m · %H:%M:%S")
             end_1m = (entry + timedelta(minutes=1)).astimezone(tz).strftime("%d/%m · %H:%M:%S")
             end_5m = (entry + timedelta(minutes=5)).astimezone(tz).strftime("%d/%m · %H:%M:%S")
-            lines = ["🔎 TRADER AI PRO | OBSERVAÇÃO CONFIRMADA","━━━━━━━━━━━━━━","⚠️ IQ Option: NÃO VALIDADA","📊 Pesquisa simulada • Forex", "",
-                     f"💱 Ativo: {asset.replace('FOREX:','')}", f"{'📈' if direction == 'CALL' else '📉'} Direção observada: {direction}",
-                     f"🧠 Estratégia: {', '.join(profiles)}", "", f"🔎 Sinal: #{reference}"]
+            short=lambda stamp: stamp.astimezone(tz).strftime("%H:%M:%S") if stamp.astimezone(tz).date()==entry.astimezone(tz).date() else stamp.astimezone(tz).strftime("%d/%m %H:%M:%S")
+            arrow = "📈" if direction=="CALL" else "📉"
+            lines = ["✅ TRADER AI PRO | CONFIRMADO",
+                     f"{arrow} {asset.replace('FOREX:','')} • {direction} • M1 + M5",
+                     f"Entrada: {local} (BRT)",
+                     f"M1: {short(entry+timedelta(minutes=1))} | M5: {short(entry+timedelta(minutes=5))}",
+                     f"Perfis: {', '.join(profiles)}",
+                     f"Sinal: #{reference[:12]}"]
             if linked:
-                lines.append(f"🟢 Pré-alerta confirmado: #{preview['id']}")
+                lines.append(f"Pré-alerta confirmado: #{preview['id']}")
             elif matching:
-                lines.append(f"🆕 Novo sinal: pré-alerta #{preview['id']} já venceu.")
-            else:
-                lines.append("🆕 Nova oportunidade sem pré-alerta vinculado.")
-            lines.extend(["", "🕒 HORÁRIOS • BRASÍLIA",
-                f"🕒 Entrada estimada (demo): {local}",
-                f"⌛ Vencimento M1: {end_1m}", f"⌛ Vencimento M5: {end_5m}", "",
-                "🚫 Horário de referência da pesquisa; após esse horário, descarte a observação.",
-                "Confirmação técnica somente na Twelve Data; não é confirmação na corretora.",
-                "⚠️ Somente pesquisa/demo; sincronização com a IQ Option não verificada.",
-                "🌐 https://trader-ai-pro-v2.streamlit.app/"])
+                lines.append(f"Pré-alerta #{preview['id']} já venceu.")
+            lines.append("⚠️ Demo/Twelve Data • IQ Option não validada. Descarte após a entrada.")
             telegram_message = {}
             result = _deliver_notification("\n".join(lines),sender,telegram_message,parent)
             results.append(result)
@@ -274,13 +308,11 @@ def notify_prealert(asset, candidates, confirmed, minimum, candle_closed_at,
             key = (asset,direction)
             preview = {"id":preview_id,"created":current,"deadline":deadline,"profiles":set(profiles)}
             arrow = "📈" if direction == "CALL" else "📉"
-            lines = ["🟡 TRADER AI PRO | PRÉ-ALERTA","━━━━━━━━━━━━━━","🔎 Pesquisa/demo — NÃO confirmado","",
-                     f"💱 Ativo: {asset.replace('FOREX:','')}",f"{arrow} Possível direção: {direction}",
-                     f"🧠 Perfis: {', '.join(sorted(PROFILE_NAMES[p] for p in profiles))}",
-                     f"🔎 Referência: #{preview_id}","",
-                     "⏳ Aguardando confirmação técnica; sem horário de entrada definido.",
-                     f"⏰ Descarte este pré-alerta após {valid_until} (Brasília).","",
-                     "⚠️ Apenas preparação em demo. Sem confirmação, nenhuma entrada."]
+            lines = ["🟡 TRADER AI PRO | PRÉ-ALERTA",
+                     f"{arrow} {asset.replace('FOREX:','')} • {direction}",
+                     f"Perfis: {', '.join(sorted(PROFILE_NAMES[p] for p in profiles))}",
+                     f"Prazo: {valid_until} (BRT) • #{preview_id}",
+                     "⚠️ Demo • sem horário de entrada definido. Aguarde confirmação."]
             cache[key] = current
             telegram_message = {}
             result = _deliver_notification("\n".join(lines),sender,telegram_message)
@@ -330,11 +362,9 @@ def expire_prealerts(now=None, sender=None, pending=None):
                 reason = ("⏰ Prazo do pré-alerta expirou antes do novo sinal."
                           f"\n🆕 Sinal posterior independente: #{preview['later_signal_reference']}")
             deadline = preview["deadline"].astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m %H:%M:%S")
-            lines = ["🔴 TRADER AI PRO | PRÉ-ALERTA ENCERRADO","━━━━━━━━━━━━━━","📊 Pesquisa/demo","",
-                     f"🔎 Referência: #{preview['id']}",f"💱 Ativo: {asset.replace('FOREX:','')} | {direction}",
-                     f"🧠 Perfis: {', '.join(sorted(PROFILE_NAMES[p] for p in preview['profiles']))}",
-                     f"⏰ Prazo: {deadline} (Brasília)","",reason,"",
-                     "🚫 Descarte somente este pré-alerta.",
+            lines = ["⚪ TRADER AI PRO | PRÉ-ALERTA ENCERRADO",
+                     f"{asset.replace('FOREX:','')} • {direction} • #{preview['id']}",
+                     f"Prazo: {deadline} (BRT)",reason,
                      "Este encerramento NÃO cancela outros sinais confirmados."]
             # At most one attempt per preview; do not retry ambiguous network outcomes.
             previews.pop((asset,direction),None)
