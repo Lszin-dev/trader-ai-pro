@@ -49,7 +49,7 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
 LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
-WORKER_REVISION = "2026-12-03-reversal-lab-v14"
+WORKER_REVISION = "2026-12-03-quality-audit-v15"
 _TELEGRAM_DISCOVERED = False
 STREAM_ENABLED = os.getenv("TWELVE_DATA_STREAM_ENABLED", "true").lower() == "true"
 _STREAM = None
@@ -421,7 +421,8 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                 from expiry_lab import run_lab_cycle
                 lab_quote = _STREAM.current() if _STREAM is not None and _STREAM.symbol == symbol.upper() else None
                 lab = run_lab_cycle(asset_key,data_1m,telegram_events,
-                                    outcome["details"].get("direction_diagnostics") or {},quote=lab_quote)
+                                    outcome["details"].get("direction_diagnostics") or {},quote=lab_quote,
+                                    samples=_STREAM.audit_samples() if _STREAM is not None and _STREAM.symbol == symbol.upper() else ())
                 logger.info("Laboratório M1/M5: %s",lab)
             except Exception:
                 logger.warning("Laboratório indisponível; sinais oficiais preservados.")
