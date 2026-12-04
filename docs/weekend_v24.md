@@ -1,0 +1,9 @@
+# V24 — observabilidade Forex e revisão de fim de semana
+
+Baseline 04/12 16:32 BRT: V23 deployed, 12 accepted Digital alerts, 24 accepted results, 13W/11L unique expiries, no Forex paper positions. The official Digital data and laboratory remain unchanged. Two documented broker divergences, no new evidence. V23 GitHub Actions success, run 47324720680.
+
+The Forex model logs its first rejection per direction (missing/invalid metrics, volatility, extension, score, technical checks, reversal), confirmation and final observation state in existing research diagnostics. No change to candidate thresholds, quote validity, calendar, paper spread, evaluation, or strategy. No extra market calls. The worker publishes state after the notification and Forex stages on the open Digital path, so audit data can be captured in the existing cycle record. A delayed state write is possible when Telegram is slow. The closed Digital path retains its existing persistence order. Missing/unavailable observations must not be treated as losses or market opportunities. Query sql/forex_observability.sql privately. Keep this experimental; no proof of profitability.
+
+Rollback baseline: commit 6f7dc89555f33f70d2bbd46b76bc760e26812d6a. Before merging, run full unit suite via PR; if unsuccessful, keep production on V23. No additional paid services.
+
+Weekend next tasks: encrypted database backup and restore test; authorized broker sample import; end-to-end Telegram acceptance and expiry checks; session-aware data freshness and independent horizon research; invite-only auth design with RLS and MFA, no public credentials; prospective ML with time-based holdout. Do not expand assets or relax thresholds before validation. No claim of real-time executable Forex exits.

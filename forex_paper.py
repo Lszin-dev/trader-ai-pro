@@ -71,9 +71,14 @@ def evaluate_position(row,frame,now):
         return {"status":"SEM_DADOS","exit_reason":"COTAÇÕES AUSENTES","evaluated_at":current.isoformat()}
     return None
 
-def candidate(frame,diagnostics,now,quote=None):
+def candidate(frame,diagnostics,now,quote=None,audit=None):
+    # Preserve original thresholds and direction selection. Record first
+    # blocking condition per direction, including missing data.
     eligible=[]
     for direction in ("CALL","PUT"):
+        report={}
+        if audit is not None:
+            audit[direction]=report
         d=diagnostics.get(direction) or {}
         checks=d.get("checks") or {}
         metrics=d.get("metrics") or {}
@@ -81,14 +86,32 @@ def candidate(frame,diagnostics,now,quote=None):
             atr=float(metrics["atr_pct_1m"])/100*float(frame.close.iloc[-1])*10000
             gap=float(metrics["ema_gap_5m_atr"])
             score=float(d["score"])
-            if not all(math.isfinite(v) for v in (atr,gap,score)) or atr<2*float(SPREAD) or not 0<=gap<=1 or score<76:
+            if not all(math.isfinite(v) for v in (atr,gap,score)):
+                report["state"]="invalid_metrics"
                 continue
-            if not all(checks.get(k) is True for k in REQUIRED):
+            report.update(atr_pips=round(atr,5),gap_atr=gap,score=score)
+            if atr<2*float(SPREAD):
+                report["state"]="insufficient_atr"
+                continue
+            if not 0<=gap<=1:
+                report["state"]="extension"
+                continue
+            if score<76:
+                report["state"]="score"
+                continue
+            missing=[k for k in REQUIRED if checks.get(k) is not True]
+            if missing:
+                report.update(state="technical_checks",failed_checks=missing)
                 continue
             guard=reversal_features(frame,direction,now,quote)
+            report["reversal"]=guard
             if guard["state"]=="observed" and guard["eligible"]:
+                report["state"]="eligible"
                 eligible.append((direction,{"score":score,"atr_pips":atr,"gap_atr":gap,"reversal":guard}))
+            else:
+                report["state"]="reversal_filter" if guard["state"]=="observed" else "reversal_unavailable"
         except (KeyError,ValueError,TypeError,IndexError,OverflowError):
+            report["state"]="missing_metrics"
             continue
     return eligible[0] if len(eligible)==1 else ("AGUARDAR",{})
 
@@ -147,7 +170,7 @@ def settle_and_notify(asset,frame,now=None,client=None):
             db.table(TABLE).update({"result_attempted":True}).eq("reference",row["reference"]).execute()
     return settled
 
-def observe_forex(asset,frame,diagnostics,quote,max_gap,now=None,client=None):
+def observe_forex(asset,frame,diagnostics,quote,max_gap,now=None,client=None,audit=None):
     now=now or datetime.now(timezone.utc)
     if asset!="FOREX:EURUSD" or not can_schedule(now):
         STATE.clear()
@@ -157,12 +180,14 @@ def observe_forex(asset,frame,diagnostics,quote,max_gap,now=None,client=None):
     if pd.Timestamp(candle)<pd.Timestamp(session["start"]):
         STATE.clear()
         return "waiting_session_candle"
-    direction,features=candidate(frame,diagnostics,now,quote)
+    direction,features=candidate(frame,diagnostics,now,quote,audit)
     state,advanced=advance_confirmation(STATE.get(asset),direction,candle,max_gap)
     if state is None:
         STATE.pop(asset,None)
         return "waiting"
     STATE[asset]=state
+    if audit is not None:
+        audit["confirmation"]={"count":state["count"],"advanced":advanced,"revalidated":bool(state.get("revalidated"))}
     if not should_revalidate(state,advanced,2):
         return "confirming"
     timing=features["reversal"]

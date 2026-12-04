@@ -52,7 +52,7 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
 LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
-WORKER_REVISION = "2026-12-04-broker-calendar-v23"
+WORKER_REVISION = "2026-12-04-forex-observability-v24"
 _TELEGRAM_DISCOVERED = False
 STREAM_ENABLED = os.getenv("TWELVE_DATA_STREAM_ENABLED", "true").lower() == "true"
 _STREAM = None
@@ -342,9 +342,12 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                 try:
                     analysis=_analyze_frames(asset_key,data_1m)
                     forex_quote=_STREAM.current() if _STREAM is not None and _STREAM.symbol==symbol.upper() else None
+                    research_details["forex_audit"]={}
                     research_details["forex_state"]=observe_forex(asset_key,data_1m,
-                        analysis["details"].get("direction_diagnostics") or {},forex_quote,LAST_SCHEDULED_INTERVAL_SECONDS+60)
+                        analysis["details"].get("direction_diagnostics") or {},forex_quote,LAST_SCHEDULED_INTERVAL_SECONDS+60,
+                        audit=research_details["forex_audit"])
                 except Exception:
+                    research_details["forex_state"]="error"
                     logger.warning("Forex: pesquisa experimental indisponível.")
             _persist_state("twelvedata",outcome,data_1m)
             if RESEARCH_ENABLED and os.getenv("LAB_HORIZONS_ENABLED","true").lower()=="true":
@@ -441,7 +444,6 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                 except Exception:
                     research_details["source_integrity"] = {"state":"unavailable","broker_verified":False}
         outcome["details"]["research"] = research_details
-        _persist_state("twelvedata", outcome, data_1m)
         telegram_events = [event for event in telegram_events if can_schedule(entry=event["entry_at"])]
         if telegram_events:
             delivery = notify_group_events(telegram_events, receipt=record_signal_receipt)
@@ -462,10 +464,18 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
         if RESEARCH_ENABLED and can_schedule_forex():
             try:
                 forex_quote=_STREAM.current() if _STREAM is not None and _STREAM.symbol==symbol.upper() else None
-                logger.info("Forex pesquisa: %s",observe_forex(asset_key,data_1m,
-                    outcome["details"].get("direction_diagnostics") or {},forex_quote,LAST_SCHEDULED_INTERVAL_SECONDS+60))
+                research_details["forex_audit"]={}
+                research_details["forex_state"]=observe_forex(asset_key,data_1m,
+                    outcome["details"].get("direction_diagnostics") or {},forex_quote,LAST_SCHEDULED_INTERVAL_SECONDS+60,
+                    audit=research_details["forex_audit"])
+                logger.info("Forex pesquisa: %s",research_details["forex_state"])
             except Exception:
+                research_details["forex_state"]="error"
                 logger.warning("Forex: pesquisa experimental indisponível; Digital preservado.")
+        else:
+            research_details["forex_state"]="paused"
+        # Persist after Forex research so the audit is visible in the same cycle.
+        _persist_state("twelvedata", outcome, data_1m)
         # Isolated experiment, after all official messages; never feeds back into strategy.
         if RESEARCH_ENABLED and os.getenv("LAB_HORIZONS_ENABLED","true").lower()=="true":
             try:
