@@ -2,6 +2,9 @@
 import os
 import json
 from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
+
+BRT=ZoneInfo('America/Sao_Paulo')
 from sessions_config import SCHEDULE
 
 def stamp(value):
@@ -29,6 +32,10 @@ def load_schedule(config=None):
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
         return None
 
+def next_midnight(start):
+    local=stamp(start).astimezone(BRT)
+    return (local.replace(hour=0,minute=0,second=0,microsecond=0)+timedelta(days=1)).astimezone(timezone.utc)
+
 def market_status(now=None, calendar=None):
     current=stamp(now or datetime.now(timezone.utc))
     cal=load_schedule() if calendar is None else calendar
@@ -36,6 +43,7 @@ def market_status(now=None, calendar=None):
         return {"state":"unknown","open":False,"broker_live_verified":False,
                 "reason":"Agenda atual EURUSD-op Digital não confirmada; novos sinais pausados."}
     for a,b in cal[2]:
+        b=min(b,next_midnight(a))
         if a<=current<b:
             return {"state":"scheduled_open","open":True,"start":a.isoformat(),"end":b.isoformat(),
                     "broker_live_verified":False,"reason":"Dentro da janela cadastrada; disponibilidade ao vivo não verificada."}
@@ -59,11 +67,12 @@ def due_events(now=None, calendar=None):
         return []
     events=[]
     for i,(a,b) in enumerate(cal[2]):
+        b=min(b,next_midnight(a))
         if current<cal[1] and a-timedelta(minutes=10)<=current<a:
             events.append(("preopen",a,b))
         if a<=current<min(b,a+timedelta(minutes=10)):
             events.append(("open",a,b))
         next_open=cal[2][i+1][0] if i+1<len(cal[2]) else b+timedelta(minutes=30)
-        if b<=current<min(next_open,b+timedelta(minutes=30)):
+        if b!=next_midnight(a) and b<=current<min(next_open,b+timedelta(minutes=30)):
             events.append(("close",a,b))
     return events
