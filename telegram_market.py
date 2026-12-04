@@ -3,8 +3,7 @@ from datetime import datetime, timezone, timedelta
 import logging
 import time
 from collections import Counter
-from iq_digital_sessions import due_events, market_status, forex_session_status
-from market_guard import NEW_YORK
+from iq_digital_sessions import due_events, market_status, forex_session_status, daily_close_due
 from telegram_alerts import enabled,group_configured,send_text
 from telegram_results import _client,_rows,_send_once,TZ,_iso,daily_message
 from forex_paper import daily_forex_message,forex_day_rows
@@ -53,16 +52,15 @@ def closing_message(start,end,rows):
 
 def midnight_reports(current,client=None,sender=None):
     local=current.astimezone(TZ)
-    ny=current.astimezone(NEW_YORK)
-    weekly=ny.weekday()==4 and 17<=ny.hour<18
-    if local.hour!=0 and not weekly:
-        return
-    if weekly:
-        end=ny.replace(hour=17,minute=0,second=0,microsecond=0).astimezone(TZ)
+    scheduled_end=daily_close_due(current)
+    if scheduled_end is not None:
+        end=scheduled_end.astimezone(TZ)
         begin=end.replace(hour=0,minute=0,second=0,microsecond=0)
-    else:
+    elif local.hour==0:
         end=local.replace(hour=0,minute=0,second=0,microsecond=0)
         begin=end-timedelta(days=1)
+    else:
+        return
     day=begin.date()
     keys=("market:midnight:"+day.isoformat(),"daily:"+day.isoformat(),"market:forex-daily:"+day.isoformat())
     if all(key in _HANDLED for key in keys):
@@ -131,10 +129,10 @@ def poll_market_notices(now=None,client=None,sender=None):
                     _HANDLED.add(key)
                     continue
             elif kind=="open":
-                message=f"🔔 TRADER AI PRO | SESSÃO PREVISTA INICIADA\nEURUSD Digital • até {b.astimezone(TZ):%d/%m %H:%M} BRT.\nDigital e Forex: monitoramento de pesquisa; aguarde critérios técnicos. Forex sujeito à janela spot prevista.\nAgenda cadastrada, abertura ao vivo não verificada. Demo."
+                message=f"🔔 TRADER AI PRO | SESSÃO PREVISTA INICIADA\nEURUSD Digital • até {b.astimezone(TZ):%d/%m %H:%M} BRT.\nDigital e Forex: monitoramento de pesquisa; aguarde critérios técnicos. Forex conforme agenda cadastrada da IQ Option.\nAgenda cadastrada, abertura ao vivo não verificada. Demo."
             else:
                 rows=_rows(db,a-timedelta(minutes=1),current+timedelta(seconds=1))
-                message=closing_message(a,b,rows)+"\nForex: "+("pesquisa continua na janela spot prevista." if forex_session_status(current)["open"] else "pausado.")
+                message=closing_message(a,b,rows)+"\nForex: "+("pesquisa continua no horário Forex cadastrado." if forex_session_status(current)["open"] else "pausado.")
             result=_send_once(db,key,"market",message,sender or send_text,payload=payload)
             _HANDLED.add(key)
             if len(_HANDLED)>100:
