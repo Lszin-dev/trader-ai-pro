@@ -231,5 +231,8 @@ def forex_monitor(rows,chart_callback,advanced):
     a.metric("Novas observações","Permitidas na agenda" if allowed else "Pausadas / não confirmadas")
     b.metric("Spread de estudo","0,7 pip")
     st.info("Saídas em avaliação por objetivo, limite ou tempo máximo de 5 minutos. Preços executáveis da IQ Option não disponíveis.")
+    if session.get("start") and session.get("end"):
+        st.caption("Janela cadastrada: "+brt(session["start"])+" → "+brt(session["end"])+" BRT.")
     if not allowed: st.caption(session.get("reason","Estado da agenda indisponível."))
+    st.caption("Abertura da corretora não verificada ao vivo.")
     chart_callback(row,advanced)
