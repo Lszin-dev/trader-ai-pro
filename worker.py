@@ -52,7 +52,7 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
 LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
-WORKER_REVISION = "2026-12-03-dual-mode-paper-v20"
+WORKER_REVISION = "2026-12-03-dual-dashboard-v21"
 _TELEGRAM_DISCOVERED = False
 STREAM_ENABLED = os.getenv("TWELVE_DATA_STREAM_ENABLED", "true").lower() == "true"
 _STREAM = None
@@ -126,6 +126,9 @@ def _persist_state(provider: str, result: Dict[str, object], data_1m=None) -> No
         latest_data = None
         details = {"modo": "OBSERVACAO", "worker_revision": WORKER_REVISION}
         details.update(result.get("details") or {})
+        if provider=="twelvedata":
+            details["digital_session"]=digital_status()
+            details["new_signals_allowed"]=bool(can_schedule() and result.get("status")=="observed" and not details.get("quota_guard") and details.get("market_open") is not False)
         if data_1m is not None and not data_1m.empty:
             latest_data = data_1m.index[-1] + pd.Timedelta(minutes=1)
             now = pd.Timestamp.now(tz="UTC")
@@ -632,6 +635,11 @@ def main():
             totals = run_cycle()
             if RESEARCH_ENABLED and ACTIVE_PROVIDER == "twelvedata":
                 poll_results_and_daily()
+                try:
+                    from historico import obter_cliente
+                    obter_cliente().rpc("refresh_dual_dashboard_v1",{}).execute()
+                except Exception:
+                    logger.warning("Resumo Dual Mode indisponível; monitoramento preservado.")
             if (ACTIVE_PROVIDER == "twelvedata" and ADAPTIVE_SCAN_ENABLED
                     and not totals["errors"] and forex_market_status()["open"]):
                 pending = any(0 < int(state["count"]) < MIN_CANDIDATE_CONFIRMATIONS
