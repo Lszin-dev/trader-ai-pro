@@ -50,7 +50,7 @@ def poll_market_notices(now=None,client=None,sender=None):
     try:
         events=due_events(current)
         # Missing/expired schedule: one clear pause notice per local date.
-        if market_status(current)["state"]=="unknown":
+        if market_status(current)["state"]=="unknown" and not events:
             events=[("unknown",current.astimezone(TZ).replace(hour=0,minute=0,second=0,microsecond=0),None)]
         for kind,a,b in events:
             key=f"market:{kind}:{_iso(a if kind!='close' else b)}"
