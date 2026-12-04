@@ -1,4 +1,19 @@
-"""Set only after checking the current EURUSD-op Digital schedule in IQ Option.
-An empty schedule deliberately pauses new research alerts until confirmed.
+"""Calendar transcribed from user's IQ Option Digital conditions screen,
+04 Dec 2026 08:16 BRT. Expires at end of 10 Dec. Not a live availability feed.
+23:59 is interpreted conservatively as the exclusive endpoint.
 """
-SCHEDULE = None
+SCHEDULE = {
+    "instrument": "EURUSD-op Digital",
+    "valid_from": "2026-12-04T00:00:00-03:00",
+    "valid_until": "2026-12-11T00:00:00-03:00",
+    "windows": [
+        ["2026-12-04T00:00:00-03:00", "2026-12-04T16:30:00-03:00"],
+        ["2026-12-06T23:00:00-03:00", "2026-12-06T23:59:00-03:00"],
+        ["2026-12-07T00:00:00-03:00", "2026-12-07T16:30:00-03:00"],
+        ["2026-12-07T23:00:00-03:00", "2026-12-07T23:59:00-03:00"],
+        ["2026-12-08T00:00:00-03:00", "2026-12-08T16:30:00-03:00"],
+        ["2026-12-08T23:00:00-03:00", "2026-12-08T23:59:00-03:00"],
+        ["2026-12-09T00:00:00-03:00", "2026-12-09T16:30:00-03:00"],
+        ["2026-12-09T23:00:00-03:00", "2026-12-09T23:59:00-03:00"],
+    ],
+}
