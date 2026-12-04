@@ -590,6 +590,14 @@ def run_cycle() -> Dict[str, int]:
     return totals
 
 
+def _reset_session_confirmations():
+    if ACTIVE_PROVIDER=="twelvedata" and not can_schedule():
+        _CANDIDATE_STATE.clear()
+        _SHADOW_STATES.clear()
+        _REVALIDATION_CACHE.clear()
+        FOREX_STATE.clear()
+
+
 def main():
     global LAST_SCHEDULED_INTERVAL_SECONDS, _STREAM, _TELEGRAM_DISCOVERED
     signal.signal(signal.SIGTERM, _stop_worker)
@@ -607,6 +615,7 @@ def main():
     if telegram_enabled() and group_configured() and os.getenv("TELEGRAM_TEST_ON_START","false").lower()=="true":
         logger.info("Telegram teste: %s",send_text("🔔 TRADER AI PRO | Teste de notificação. Nenhuma operação realizada."))
     while RUNNING:
+        _reset_session_confirmations()
         if ACTIVE_PROVIDER == "twelvedata":
             poll_market_notices()
         expiry = expire_prealerts(force=ACTIVE_PROVIDER=="twelvedata" and not can_schedule())
@@ -642,6 +651,7 @@ def main():
         for _ in range(wait_seconds):
             if not RUNNING:
                 break
+            _reset_session_confirmations()
             if ACTIVE_PROVIDER == "twelvedata":
                 poll_market_notices()
             expiry = expire_prealerts(force=ACTIVE_PROVIDER=="twelvedata" and not can_schedule())
