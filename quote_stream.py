@@ -47,7 +47,7 @@ class QuoteStream:
             if self._quote and stamp <= self._quote["timestamp"]:
                 return False
             self._quote = {"price": price, "timestamp": stamp, "receive_lag_seconds": round(lag, 3)}
-            self._samples.append({"price":price,"timestamp":stamp})
+            self._samples.append({"price":price,"timestamp":stamp,"receive_lag_seconds":lag})
             self._count += 1
             self._fresh += int(lag <= 15)
             self._state = "receiving"
