@@ -16,6 +16,8 @@ from monitor_state import listar_estado_monitoramento
 from strategy import analyze_market
 from reliability import quote_is_current
 from research import STRATEGY_VERSION
+from dual_dashboard import (session_gate, dual_performance, laboratories, reliability_panel,
+                            telegram_panel, forex_monitor)
 
 st.set_page_config(page_title="TRADER AI PRO", page_icon="📈", layout="wide", initial_sidebar_state="collapsed")
 st.markdown("""
@@ -36,7 +38,7 @@ st.markdown("""
 [data-testid="stMetricValue"] {font-size:1.2rem;}
 }
 </style>
-<div class="hero"><div class="brand">MARKET INTELLIGENCE / FOREX</div>
+<div class="hero"><div class="brand">DUAL MODE / MARKET INTELLIGENCE</div>
 <h1>TRADER AI PRO</h1><p>Monitoramento na nuvem · Análise técnica · Pesquisa simulada</p></div>
 """, unsafe_allow_html=True)
 
@@ -154,12 +156,11 @@ def monitor(advanced):
     ra=age(row.get("atualizado_em"))
     healthy=wa is not None and -5<=wa<=300 and w.get("status") in ("observed","running")
     fresh=ra is not None and -5<=ra<=300 and row.get("status")=="observed"
-    market=(wd.get("market") or {}).get("open")
-    if market is None: market=d.get("market_open")
-    market_label="Aberto" if market is True else "Fechado" if market is False else "Não confirmado"
+    market,session=session_gate(row,w)
+    market_label="Janela cadastrada" if market else "Pausado / não confirmado"
     c1,c2,c3,c4=st.columns(4)
     c1.metric("Motor na nuvem","Atualizado" if healthy else "Indisponível")
-    c2.metric("Mercado Forex",market_label)
+    c2.metric("Sessão Digital",market_label)
     c3.metric("Último ciclo",stamp(w.get("ultimo_ciclo"),True))
     c4.metric("Provedor",str(row.get("provider","—")).upper())
     if not healthy:
@@ -167,7 +168,7 @@ def monitor(advanced):
     elif not fresh:
         st.warning("O ativo está desatualizado ou com erro. Leitura bloqueada.")
     elif market is False:
-        st.info("Forex fechado. Monitoramento continua ativo; novas cotações aguardam a reabertura.")
+        st.info("Novas observações Digital e Forex pausadas. "+session.get("reason","Agenda não confirmada ou janela insuficiente."))
     elif market is not True:
         st.warning("Horário de mercado não confirmado neste ciclo.")
     candidate=row.get("sinal_candidato")
@@ -217,7 +218,7 @@ def monitor(advanced):
     event=(d.get("research") or {})
     event_at=event.get("event_at")
     event_age=age(event_at)
-    if healthy and fresh and event_age is not None and 0<=event_age<=150:
+    if eligible and event_age is not None and 0<=event_age<=150:
         st.success("Nova observação registrada na pesquisa simulada · "+stamp(event_at,True))
         if sound and st.session_state.get("last_sound_event")!=event_at:
             st.session_state["last_sound_event"]=event_at
@@ -234,7 +235,7 @@ def monitor(advanced):
     st.caption("Um candidato pode ser rejeitado ou expirar. Apenas observações registradas aparecem no histórico abaixo.")
     for trial in event.get("experimental_events") or []:
         elapsed=age(trial.get("event_at"))
-        if healthy and fresh and elapsed is not None and 0<=elapsed<=150:
+        if eligible and elapsed is not None and 0<=elapsed<=150:
             st.info("Nova pesquisa simulada · "+trial["profile"]+" · "+trial["direction"]+" · "+stamp(trial.get("entry_at"),True))
             key=trial.get("event_at")
             if sound and st.session_state.get("last_experimental_sound")!=key:
@@ -473,15 +474,42 @@ def manual(advanced):
         with st.expander("Filtros e métricas da estratégia"):
             indicators(result.get("metrics") or {},result.get("checks") or {})
 
-mode=st.radio("Modo de visualização",["Essencial","Detalhado"],horizontal=True,help="Detalhado abre indicadores, rastreabilidade e ferramentas gráficas adicionais.")
+@st.fragment(run_every="15s")
+def forex_market(advanced):
+    try:
+        rows=read_monitor()
+        def chart_callback(row,advanced):
+            frame=recent(details(row))
+            if frame is not None:
+                chart_recent(frame,advanced)
+            else:
+                st.info("Aguardando série de preços de referência.")
+        forex_monitor(rows,chart_callback,advanced)
+    except Exception:
+        st.warning("Estado Forex temporariamente indisponível.")
+
+model=st.radio("Modalidade",["Digital","Forex"],horizontal=True,key="dual_model")
+mode=st.radio("Modo de visualização",["Essencial","Detalhado"],horizontal=True,help="Detalhado abre indicadores e rastreabilidade.")
 advanced=mode=="Detalhado"
-section=st.radio("Área de trabalho",["Mercado","Desempenho","Consulta manual"],horizontal=True)
+section=st.radio("Área de trabalho",["Mercado","Desempenho","Laboratórios","Validação","Telegram","Consulta manual"],horizontal=True)
 if section=="Mercado":
-    monitor(advanced)
+    if model=="Digital":
+        monitor(advanced)
+    else:
+        forex_market(advanced)
 elif section=="Desempenho":
-    performance()
+    dual_performance(model.lower(),advanced)
+    if advanced and model=="Digital":
+        with st.expander("Estratégias e histórico legado"):
+            performance()
+elif section=="Laboratórios":
+    laboratories(advanced)
+elif section=="Validação":
+    reliability_panel()
+elif section=="Telegram":
+    telegram_panel()
 else:
     manual(advanced)
 
 st.divider()
-st.caption("TRADER AI PRO · Monitoramento experimental e pesquisa simulada · Não executa operações, não usa preços oficiais da IQ Option e não garante resultados financeiros.")
+st.caption("TRADER AI PRO V21 · Pesquisa simulada · Não executa operações, não usa preços oficiais da IQ Option e não garante resultados financeiros.")
