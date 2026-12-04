@@ -19,7 +19,7 @@ from data_feed import ATIVOS, get_market_data
 from entry_validation import validate_entry_quote
 from indicators import calculate_indicators
 from market_guard import forex_market_status
-from iq_digital_sessions import market_status as digital_status, can_schedule
+from iq_digital_sessions import market_status as digital_status, can_schedule, forex_session_status, can_schedule_forex
 from telegram_market import poll_market_notices
 from forex_paper import STATE as FOREX_STATE, settle_and_notify as settle_forex, observe_forex
 from monitor_state import salvar_estado_monitoramento
@@ -52,7 +52,7 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
 LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
-WORKER_REVISION = "2026-12-03-dual-dashboard-v21"
+WORKER_REVISION = "2026-12-04-confirmed-sessions-v22"
 _TELEGRAM_DISCOVERED = False
 STREAM_ENABLED = os.getenv("TWELVE_DATA_STREAM_ENABLED", "true").lower() == "true"
 _STREAM = None
@@ -128,6 +128,8 @@ def _persist_state(provider: str, result: Dict[str, object], data_1m=None) -> No
         details.update(result.get("details") or {})
         if provider=="twelvedata":
             details["digital_session"]=digital_status()
+            details["forex_session"]=forex_session_status()
+            details["forex_signals_allowed"]=bool(can_schedule_forex() and result.get("status")=="observed" and not details.get("quota_guard") and data_1m is not None and not data_1m.empty)
             details["new_signals_allowed"]=bool(can_schedule() and result.get("status")=="observed" and not details.get("quota_guard") and details.get("market_open") is not False)
         if data_1m is not None and not data_1m.empty:
             latest_data = data_1m.index[-1] + pd.Timedelta(minutes=1)
@@ -329,12 +331,21 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
         if not can_schedule():
             _CANDIDATE_STATE.clear()
             _SHADOW_STATES.clear()
-            FOREX_STATE.clear()
+            if not can_schedule_forex():
+                FOREX_STATE.clear()
             _REVALIDATION_CACHE.clear()
             session = digital_status()
             reason = session["reason"] if not session["open"] else "Próximo vencimento M5 não cabe na sessão cadastrada."
             outcome = {"asset":asset_key,"status":"observed","signal":"AGUARDAR",
                        "reason":reason,"details":{"market_open":False,"digital_session":session,"research":research_details}}
+            if RESEARCH_ENABLED and can_schedule_forex():
+                try:
+                    analysis=_analyze_frames(asset_key,data_1m)
+                    forex_quote=_STREAM.current() if _STREAM is not None and _STREAM.symbol==symbol.upper() else None
+                    research_details["forex_state"]=observe_forex(asset_key,data_1m,
+                        analysis["details"].get("direction_diagnostics") or {},forex_quote,LAST_SCHEDULED_INTERVAL_SECONDS+60)
+                except Exception:
+                    logger.warning("Forex: pesquisa experimental indisponível.")
             _persist_state("twelvedata",outcome,data_1m)
             if RESEARCH_ENABLED and os.getenv("LAB_HORIZONS_ENABLED","true").lower()=="true":
                 try:
@@ -448,7 +459,7 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                                      (data_1m.index[-1] + pd.Timedelta(minutes=1)).to_pydatetime()) if can_schedule() else "no_preview"
             if preview not in ("no_preview","disabled"):
                 logger.info("Telegram pré-alerta: %s", preview)
-        if RESEARCH_ENABLED and can_schedule():
+        if RESEARCH_ENABLED and can_schedule_forex():
             try:
                 forex_quote=_STREAM.current() if _STREAM is not None and _STREAM.symbol==symbol.upper() else None
                 logger.info("Forex pesquisa: %s",observe_forex(asset_key,data_1m,
@@ -598,6 +609,7 @@ def _reset_session_confirmations():
         _CANDIDATE_STATE.clear()
         _SHADOW_STATES.clear()
         _REVALIDATION_CACHE.clear()
+    if ACTIVE_PROVIDER=="twelvedata" and not can_schedule_forex():
         FOREX_STATE.clear()
 
 
