@@ -11,6 +11,31 @@ logger=logging.getLogger(__name__)
 _LAST_POLL=None
 _HANDLED=set()
 
+DAILY_PREPARATION = [
+    "Uma nova sessão, uma nova oportunidade de aprender. Qualidade antes da quantidade.",
+    "Consistência nasce da disciplina. Não é preciso aproveitar todos os movimentos.",
+    "Observe primeiro, avalie com calma e registre os resultados com transparência.",
+    "Um bom processo vale mais que um resultado isolado. Respeite os critérios.",
+    "Paciência é parte da estratégia. Hoje, o foco é aprender com os dados.",
+    "Cada observação conta, inclusive os erros. A evolução começa pela honestidade.",
+    "Não existe obrigação de entrar. Saber aguardar também é uma decisão inteligente.",
+    "Mercado novo, mente tranquila. Mantenha o foco no processo, não na expectativa.",
+    "Dados antes de opiniões. Uma análise cuidadosa faz toda a diferença.",
+    "Recomece com método: observe, confirme, avalie e aprenda.",
+    "Um dia de pesquisa não precisa ter muitos sinais para ser produtivo.",
+    "Mais clareza, menos impulso. Respeite as condições e os limites do sistema.",
+    "Resultados variam; a disciplina deve permanecer. Priorize a qualidade dos testes.",
+    "O objetivo de hoje é entender melhor o mercado, sem antecipar conclusões.",
+    "Pequenas melhorias no processo constroem conhecimento ao longo do tempo."
+]
+
+def preparation_message(start):
+    local=start.astimezone(TZ)
+    phrase=DAILY_PREPARATION[local.date().toordinal()%len(DAILY_PREPARATION)]
+    return (f"🌅 TRADER AI PRO | PREPARAÇÃO\n"
+            f"Reabertura prevista: {local:%d/%m %H:%M} BRT.\n"
+            f"{phrase}\nPesquisa/demo • aguarde confirmação; sem pressa.")
+
 def closing_message(start,end,rows):
     distinct={}
     for r in rows:
@@ -63,7 +88,7 @@ def poll_market_notices(now=None,client=None,sender=None):
             if kind=="unknown":
                 message="⏸️ TRADER AI PRO | SINAIS PAUSADOS\nEURUSD Digital: agenda vigente não confirmada.\nAguardando horários da IQ Option. Resultados anteriores continuam em avaliação."
             elif kind=="preopen":
-                message=f"🌅 TRADER AI PRO | PREPARAÇÃO\nReabertura prevista: {a.astimezone(TZ):%d/%m %H:%M} BRT.\nDisciplina, paciência e qualidade acima da quantidade.\nPesquisa/demo • aguarde confirmação; sem pressa."
+                message=preparation_message(a)
             elif kind=="open":
                 message=f"🔔 TRADER AI PRO | SESSÃO PREVISTA INICIADA\nEURUSD Digital • até {b.astimezone(TZ):%d/%m %H:%M} BRT.\nMonitor pronto para analisar; aguarde critérios técnicos.\nAgenda cadastrada, abertura ao vivo não verificada. Demo."
             else:
