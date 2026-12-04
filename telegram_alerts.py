@@ -341,14 +341,14 @@ def note_prealert_status(asset, candidates, minimum, primary_quote, experimental
             if state in ("failed","cooldown","quota_guard","not_requested"):
                 preview["blocked_quote"] = True
 
-def expire_prealerts(now=None, sender=None, pending=None):
+def expire_prealerts(now=None, sender=None, pending=None, force=False):
     """Close expired previews even while market scans are waiting or paused."""
     if not enabled() or (sender is None and not group_configured()):
         return "disabled_or_unconfigured"
     current = now if now is not None else datetime.now(timezone.utc)
     previews = _PREALERT_PENDING if pending is None else pending
     try:
-        expired = [(key,preview) for key,preview in previews.items() if current >= preview["deadline"]]
+        expired = [(key,preview) for key,preview in previews.items() if force or current >= preview["deadline"]]
         if not expired:
             return "no_expired"
         results = []
@@ -358,6 +358,8 @@ def expire_prealerts(now=None, sender=None, pending=None):
                       "❌ Cancelado: chegou à confirmação técnica, mas faltou cotação recente e válida."
                       if preview.get("blocked_quote") else
                       "❌ Cancelado: prazo de confirmação comunicada expirou.")
+            if force and current < preview["deadline"]:
+                reason = "❌ Cancelado: janela de mercado indisponível ou insuficiente para vencimento."
             if preview.get("later_signal_reference"):
                 reason = ("⏰ Prazo do pré-alerta expirou antes do novo sinal."
                           f"\n🆕 Sinal posterior independente: #{preview['later_signal_reference']}")
