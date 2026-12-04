@@ -16,19 +16,21 @@ def brt(value):
     except (ValueError,TypeError,AttributeError):
         return "—"
 
-def session_gate(row,worker,now=None):
+def session_gate(row,worker,now=None,model="digital"):
     """Fail closed on missing/stale schedule. Do not infer Digital from spot Forex."""
     now=pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
     d=row.get("detalhes") or {}
     wd=worker.get("detalhes") or {}
-    session=d.get("digital_session") or wd.get("digital_session") or {}
+    field="forex_session" if model=="forex" else "digital_session"
+    allowed_field="forex_signals_allowed" if model=="forex" else "new_signals_allowed"
+    session=d.get(field) or wd.get(field) or {}
     if not isinstance(session,dict):
         session={}
     try:
         ages=[(now-pd.Timestamp(r["atualizado_em"])).total_seconds() for r in (row,worker)]
         fresh=all(-5<=a<=300 for a in ages)
         status_ok=row.get("status")=="observed" and worker.get("status") in ("observed","running")
-        allowed=(fresh and status_ok and d.get("new_signals_allowed") is True
+        allowed=(fresh and status_ok and d.get(allowed_field) is True
                  and session.get("state")=="scheduled_open" and session.get("open") is True
                  and pd.Timestamp(session["start"])<=now
                  and now.floor("min")+pd.Timedelta(minutes=6)<pd.Timestamp(session["end"]))
@@ -226,7 +228,7 @@ def forex_monitor(rows,chart_callback,advanced):
     st.caption("Modelo experimental independente · sem ordens automáticas · saídas retrospectivas.")
     row=next((r for r in rows if r.get("ativo")=="FOREX:EURUSD" and r.get("provider")=="twelvedata"),{})
     worker=next((r for r in rows if r.get("ativo")=="_WORKER" and r.get("provider")=="twelvedata"),{})
-    allowed,session=session_gate(row,worker)
+    allowed,session=session_gate(row,worker,model="forex")
     a,b=st.columns(2)
     a.metric("Novas observações","Permitidas na agenda" if allowed else "Pausadas / não confirmadas")
     b.metric("Spread de estudo","0,7 pip")
