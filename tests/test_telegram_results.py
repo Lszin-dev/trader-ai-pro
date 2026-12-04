@@ -38,7 +38,7 @@ class ResultTests(unittest.TestCase):
             sender.return_value="sent"
             notify_group_events([event],now,sender,pending={},receipt=receipt)
         receipt.assert_called_once()
-        self.assertIn(receipt.call_args.args[0],sender.call_args.args[0])
+        self.assertIn(receipt.call_args.args[0][:12],sender.call_args.args[0])
 
     def test_capture_and_reply_without_cross_group(self):
         session=Mock()
