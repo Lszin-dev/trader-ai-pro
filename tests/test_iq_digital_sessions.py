@@ -1,7 +1,8 @@
 import unittest
 from datetime import datetime,timezone,timedelta
 from iq_digital_sessions import load_schedule,market_status,can_schedule,due_events
-from telegram_market import closing_message,preparation_message,DAILY_PREPARATION
+from telegram_market import closing_message,preparation_message
+from daily_preparation import preparation_body,EPOCH,CAPACITY
 
 class SessionTests(unittest.TestCase):
     def setUp(self):
@@ -27,10 +28,14 @@ class SessionTests(unittest.TestCase):
         self.assertIn("1 GREEN",msg)
         self.assertIn("IQ Option não verificada",msg)
 
-    def test_daily_preparation_rotation(self):
+    def test_unique_daily_preparation(self):
+        bodies=[preparation_body(EPOCH+timedelta(days=i)) for i in range(CAPACITY)]
+        self.assertEqual(len(set(bodies)),CAPACITY)
+        self.assertNotIn(None,bodies)
+        self.assertIsNone(preparation_body(EPOCH+timedelta(days=CAPACITY)))
+        self.assertIsNone(preparation_body(EPOCH-timedelta(days=1)))
         start=datetime(2026,12,4,12,tzinfo=timezone.utc)
-        messages=[preparation_message(start+timedelta(days=i)) for i in range(len(DAILY_PREPARATION))]
-        phrases=[message.splitlines()[2] for message in messages]
-        self.assertEqual(len(set(phrases)),len(DAILY_PREPARATION))
         self.assertEqual(preparation_message(start),preparation_message(start))
-        self.assertTrue(all("Pesquisa/demo" in message for message in messages))
+        self.assertIn("Pesquisa/demo",preparation_message(start))
+        self.assertNotEqual(preparation_message(start).splitlines()[2],
+                            preparation_message(start+timedelta(days=15)).splitlines()[2])
