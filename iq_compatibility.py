@@ -41,18 +41,35 @@ def render_iq_compatibility():
 
     st.markdown("**IQ Option • Compatibilidade histórica (V1)**")
     st.caption("EUR/USD · Twelve Data × referência histórica de opções · somente amostra manual.")
+    st.caption("Diagnóstico de conexão V27.1")
     try:
-        # Separate session: never authenticate the general dashboard client globally.
-        client = obter_cliente()
-        login = client.auth.sign_in_with_password({
-            "email": st.secrets["IQ_READER_EMAIL"],
-            "password": st.secrets["IQ_READER_PASSWORD"],
-        })
-        if not login.session:
-            raise RuntimeError("Sessão de leitura não estabelecida.")
-        report = read_comparisons(client)
+        email = st.secrets["IQ_READER_EMAIL"]
+        password = st.secrets["IQ_READER_PASSWORD"]
+        if not isinstance(email, str) or not email.strip() or not isinstance(password, str) or not password:
+            raise ValueError("Credencial ausente.")
     except Exception:
-        st.warning("Auditoria indisponível ou incompleta. Verifique o acesso de leitura do backend; ausência de dados não significa zero.")
+        st.warning("IQ-01: confira os nomes e valores dos dois Secrets da conta técnica.")
+        return
+    try:
+        client = obter_cliente()
+        login = client.auth.sign_in_with_password({"email": email.strip(), "password": password})
+        if not login.session:
+            raise RuntimeError("Sessão não estabelecida.")
+    except Exception as exc:
+        code = getattr(exc, "code", None)
+        if code in ("invalid_credentials", "email_not_confirmed", "over_request_rate_limit", "over_email_send_rate_limit"):
+            st.warning("IQ-02: autenticação não concluída (" + code + ").")
+        else:
+            st.warning("IQ-02: autenticação não concluída. Confira a conta técnica e a conexão Auth.")
+        return
+    try:
+        report = read_comparisons(client)
+    except Exception as exc:
+        code = getattr(exc, "code", None)
+        if code in ("42501", "PGRST205", "PGRST301", "PGRST302"):
+            st.warning("IQ-03: leitura não concluída (" + code + ").")
+        else:
+            st.warning("IQ-03: leitura indisponível ou incompleta; nenhum percentual calculado.")
         return
     overall = report["all"]
     if not overall["total"]:
