@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - development/automation-ai-foundation
+      - development/iq-compatibility-v27
   pull_request:
     branches:
       - main
