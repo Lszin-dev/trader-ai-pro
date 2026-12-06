@@ -42,7 +42,15 @@ def render_iq_compatibility():
     st.markdown("**IQ Option • Compatibilidade histórica (V1)**")
     st.caption("EUR/USD · Twelve Data × referência histórica de opções · somente amostra manual.")
     try:
-        report = read_comparisons(obter_cliente())
+        # Separate session: never authenticate the general dashboard client globally.
+        client = obter_cliente()
+        login = client.auth.sign_in_with_password({
+            "email": st.secrets["IQ_READER_EMAIL"],
+            "password": st.secrets["IQ_READER_PASSWORD"],
+        })
+        if not login.session:
+            raise RuntimeError("Sessão de leitura não estabelecida.")
+        report = read_comparisons(client)
     except Exception:
         st.warning("Auditoria indisponível ou incompleta. Verifique o acesso de leitura do backend; ausência de dados não significa zero.")
         return
