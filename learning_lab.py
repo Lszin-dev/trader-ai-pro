@@ -1,4 +1,4 @@
-"""V26: offline, retrospective research. No live predictions or decision feedback."""
+"""V27 research: offline, retrospective, no live predictions or decision feedback."""
 from collections import defaultdict
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
@@ -7,11 +7,13 @@ import math
 import numpy as np
 import pandas as pd
 
-VERSION="learning-logistic-v1"
+VERSION="learning-logistic-v2"
 TZ=ZoneInfo("America/Sao_Paulo")
 PROFILES=("technical-v2.1","experimental-balanced-v1","experimental-exploratory-v1")
 MIN_TRAIN=100
 MIN_TEST=50
+MIN_TRAIN_PER_CLASS=10
+MIN_TEST_PER_CLASS=5
 MAX_ROWS=5000
 FEATURES=("rsi_directional","atr_pct_1m","atr_pct_5m","ema_gap_5m_atr","trend_consistency_5m","momentum_directional","technical_score")
 REPORT={"version":VERSION,"state":"pending","broker_verified":False}
@@ -57,9 +59,17 @@ def prepare(rows,cutoff):
             grouped[(entry,r["expiration_minutes"],r["direction"])].append(r)
         except (KeyError,ValueError,TypeError,OverflowError):
             invalid+=1
+    # Do not treat opposite directions at one entry/horizon as independent examples.
+    directions=defaultdict(set)
+    for entry,expiry,direction in grouped:
+        directions[(entry,expiry)].add(direction)
+    opposed={key for key,values in directions.items() if len(values)>1}
     data=[]
     excluded=0
     for (entry,expiry,direction),group in grouped.items():
+        if (entry,expiry) in opposed:
+            excluded+=1
+            continue
         try:
             outcomes={r["status"] for r in group}
             if len(outcomes)!=1 or not outcomes <= {"ACERTO","ERRO"}:
@@ -86,7 +96,7 @@ def prepare(rows,cutoff):
                          "x":features(r),"y":int(outcome=="ACERTO")})
         except (KeyError,TypeError,ValueError,OverflowError):
             excluded+=1
-    return sorted(data,key=lambda r:r["entry"]),{"raw_rows":len(rows),"unique_groups":len(grouped),"invalid_rows":invalid,"excluded_groups":excluded,"usable":len(data)}
+    return sorted(data,key=lambda r:r["entry"]),{"raw_rows":len(rows),"unique_groups":len(grouped),"invalid_rows":invalid,"excluded_groups":excluded,"opposed_windows":len(opposed),"usable":len(data)}
 
 def sigmoid(z):
     return 1/(1+np.exp(-np.clip(z,-35,35)))
@@ -122,14 +132,17 @@ def build_report(rows,cutoff):
     data,audit=prepare(rows,cutoff)
     result={"version":VERSION,"state":"observed","cutoff":stamp(cutoff).isoformat(),
             "broker_verified":False,"scope":"Retrospective provider-only research; no promotion",
-            "minimum_train":MIN_TRAIN,"minimum_test":MIN_TEST,"audit":audit,"horizons":{}}
+            "minimum_train":MIN_TRAIN,"minimum_test":MIN_TEST,"minimum_train_per_class":MIN_TRAIN_PER_CLASS,
+            "minimum_test_per_class":MIN_TEST_PER_CLASS,"audit":audit,"horizons":{}}
     for expiry in (1,5):
         items=[r for r in data if r["expiry"]==expiry]
         days=sorted({r["day"] for r in items})
         d={"state":"insufficient_sample","usable":len(items),"days":len(days),
-           "greens":sum(r["y"] for r in items),"train_n":0,"test_n":0}
+           "greens":sum(r["y"] for r in items),"train_n":0,"test_n":0,
+           "train_days":0,"test_days":0,"blockers":[]}
         result["horizons"][str(expiry)]=d
         if len(days)<2:
+            d["blockers"]=["INSUFFICIENT_DAYS","INSUFFICIENT_TRAIN_ROWS","INSUFFICIENT_TEST_ROWS"]
             continue
         # Whole BRT days, chronological 80/20, at least two test days.
         split=max(1,min(int(len(days)*0.8),len(days)-2))
@@ -137,10 +150,22 @@ def build_report(rows,cutoff):
         boundary_time=pd.Timestamp(boundary,tz=TZ).tz_convert("UTC")
         train=[r for r in items if r["day"]<boundary and r["available"]<boundary_time]
         test=[r for r in items if r["day"]>=boundary]
+        train_days=len({r["day"] for r in train})
+        test_days=len({r["day"] for r in test})
+        train_classes=min(sum(r["y"] for r in train),sum(1-r["y"] for r in train))
+        test_classes=min(sum(r["y"] for r in test),sum(1-r["y"] for r in test))
         d.update(train_n=len(train),test_n=len(test),test_start=str(boundary),
+                 train_days=train_days,test_days=test_days,
+                 train_minority_n=train_classes,test_minority_n=test_classes,
                  purged=len(items)-len(train)-len(test))
-        if (len(train)<MIN_TRAIN or len(test)<MIN_TEST or split<5 or len(days)-split<2
-            or min(sum(r["y"] for r in train),sum(1-r["y"] for r in train))<10):
+        checks=((train_days>=5,"INSUFFICIENT_TRAIN_DAYS"),
+                (test_days>=2,"INSUFFICIENT_TEST_DAYS"),
+                (len(train)>=MIN_TRAIN,"INSUFFICIENT_TRAIN_ROWS"),
+                (len(test)>=MIN_TEST,"INSUFFICIENT_TEST_ROWS"),
+                (train_classes>=MIN_TRAIN_PER_CLASS,"INSUFFICIENT_TRAIN_CLASSES"),
+                (test_classes>=MIN_TEST_PER_CLASS,"INSUFFICIENT_TEST_CLASSES"))
+        d["blockers"]=[reason for passed,reason in checks if not passed]
+        if d["blockers"]:
             continue
         d.update(fit(train,test),state="retrospective_only")
     return result
