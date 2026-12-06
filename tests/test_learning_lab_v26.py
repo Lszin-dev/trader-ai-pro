@@ -49,3 +49,23 @@ class LearningTests(unittest.TestCase):
         m=build_report(rows,self.cutoff)["horizons"]["1"]
         self.assertEqual(m["purged"],1)
         self.assertEqual(m["train_n"],179)
+    def test_opposite_directions_same_window_excluded(self):
+        call=row(self.t)
+        put=dict(row(self.t,green=False,profile="experimental-balanced-v1"),direction="PUT",status="ACERTO")
+        data,audit=prepare([call,put],self.cutoff)
+        self.assertEqual(len(data),0)
+        self.assertEqual(audit["opposed_windows"],1)
+        self.assertEqual(audit["excluded_groups"],2)
+
+    def test_one_sided_test_not_fit(self):
+        rows=[row(self.t+pd.Timedelta(days=d,minutes=i*6),green=(i%2==0 if d<6 else True)) for d in range(8) for i in range(30)]
+        m=build_report(rows,self.cutoff)["horizons"]["1"]
+        self.assertEqual(m["state"],"insufficient_sample")
+        self.assertIn("INSUFFICIENT_TEST_CLASSES",m["blockers"])
+        self.assertEqual(m["test_minority_n"],0)
+        self.assertNotIn("model_accuracy",m)
+
+    def test_readiness_explains_missing_history(self):
+        m=build_report([row(self.t)],self.cutoff)["horizons"]["1"]
+        self.assertIn("INSUFFICIENT_DAYS",m["blockers"])
+        self.assertEqual(m["usable"],1)
