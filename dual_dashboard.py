@@ -238,29 +238,64 @@ def forex_monitor(rows,chart_callback,advanced):
 def learning_panel():
     st.subheader("IA • Laboratório de aprendizado")
     st.caption("Pesquisa retrospectiva independente M1/M5 · sem sinais automáticos · sem validação IQ Option.")
+    st.markdown("**Requisitos do protocolo de pesquisa V2**")
+    st.caption("Por expiração: 100 exemplos de treino, 50 de teste, 5 dias de treino e 2 dias de teste. Mínimo de 10 GREENs e 10 REDs no treino; 5 de cada no teste.")
     try:
         rows=obter_cliente().table("monitoramento_estado").select("detalhes,atualizado_em").eq("provider","twelvedata").eq("ativo","_WORKER").limit(1).execute().data
         report=(rows[0].get("detalhes") or {}).get("learning_lab") or {}
     except Exception:
         report={}
     if report.get("state")!="observed":
-        st.info("Relatório de aprendizado ainda indisponível. Nenhum modelo foi liberado.")
+        st.info("Relatório de aprendizado ainda indisponível. Nenhum modelo foi liberado. Não é possível medir o progresso sem um relatório do worker.")
         return
-    st.caption("Dados até "+brt(report.get("cutoff"))+" BRT · janela de até 90 dias")
+    version=report.get("version","não informada")
+    v2=version=="learning-logistic-v2"
+    st.caption("Relatório do worker: "+str(version)+" · dados até "+brt(report.get("cutoff"))+" BRT · janela de até 90 dias")
+    if not v2:
+        st.info("O worker ainda não publicou um relatório V2. Os números abaixo são do protocolo anterior; os novos requisitos ainda não foram verificados.")
     audit=report.get("audit") or {}
     a,b=st.columns(2)
     a.metric("Registros brutos",audit.get("raw_rows","—"))
     b.metric("Avaliações utilizáveis",audit.get("usable","—"))
+    a,b,c=st.columns(3)
+    a.metric("Grupos distintos",audit.get("unique_groups","—"))
+    b.metric("Grupos excluídos",audit.get("excluded_groups","—"))
+    c.metric("Janelas opostas",audit.get("opposed_windows","—") if v2 else "—")
     st.caption("Duplicatas por perfil, empates, conflitos e dados incompletos não são exemplos de treino.")
+    blockers={"INSUFFICIENT_DAYS":"Dias históricos insuficientes para separar treino e teste",
+              "INSUFFICIENT_TRAIN_DAYS":"Menos de 5 dias de treino",
+              "INSUFFICIENT_TEST_DAYS":"Menos de 2 dias de teste",
+              "INSUFFICIENT_TRAIN_ROWS":"Menos de 100 exemplos de treino",
+              "INSUFFICIENT_TEST_ROWS":"Menos de 50 exemplos de teste",
+              "INSUFFICIENT_TRAIN_CLASSES":"Menos de 10 exemplos da classe minoritária no treino",
+              "INSUFFICIENT_TEST_CLASSES":"Menos de 5 exemplos da classe minoritária no teste"}
     for expiry in ("1","5"):
         d=(report.get("horizons") or {}).get(expiry,{})
         st.markdown("**M"+expiry+" — pesquisa**")
+        if not d:
+            st.info("Sem relatório desta expiração.")
+            continue
         a,b,c=st.columns(3)
-        a.metric("Treino",d.get("train_n",0))
-        b.metric("Teste posterior",d.get("test_n",0))
-        c.metric("Dias",d.get("days",0))
+        a.metric("Utilizáveis",d.get("usable","—"))
+        b.metric("Treino",d.get("train_n","—"))
+        c.metric("Teste posterior",d.get("test_n","—"))
+        for label,key,goal in (("Treino","train_n",100),("Teste posterior","test_n",50)):
+            n=d.get(key)
+            if isinstance(n,int) and n>=0:
+                st.progress(min(n/goal,1.0),text=f"{label}: {n}/{goal} · faltam {max(goal-n,0)}")
+        if v2:
+            for label,key,goal in (("Dias de treino","train_days",5),("Dias de teste","test_days",2),("Classe minoritária no treino","train_minority_n",10),("Classe minoritária no teste","test_minority_n",5)):
+                n=d.get(key)
+                if isinstance(n,int) and n>=0:
+                    st.progress(min(n/goal,1.0),text=f"{label}: {n}/{goal}")
+                else:
+                    st.caption(f"{label}: ainda não avaliado")
+            for reason in d.get("blockers") or []:
+                st.caption("Pendente: "+blockers.get(reason,"Requisito de qualidade não atendido"))
+        else:
+            st.caption(f"Dias históricos no relatório anterior: {d.get('days','—')}")
         if d.get("state")!="retrospective_only":
-            st.info("Amostra insuficiente: mínimo 100 treino, 50 teste, 5 dias de treino e 2 dias de teste, com ambas as classes no treino.")
+            st.info("Amostra insuficiente. Nenhum modelo avaliado para esta expiração.")
         else:
             a,b=st.columns(2)
             a.metric("Acurácia retrospectiva",f"{100*d['model_accuracy']:.1f}%")
