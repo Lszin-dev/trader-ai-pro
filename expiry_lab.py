@@ -79,6 +79,95 @@ def make_lab_rows(asset, events, diagnostics, candle, now=None):
     return rows
 
 
+
+INDEPENDENT_VERSIONS = {1:"lab-independent-m1-v1",5:"lab-independent-m5-v1"}
+INDEPENDENT_STATE = {}
+
+def independent_rows(asset, frame, diagnostics, quote, now, states):
+    """Separate prospective hypotheses, no alerts, provider requests or official gate."""
+    from iq_digital_sessions import can_schedule, market_status
+    from reliability import advance_confirmation, should_revalidate, quote_is_current
+    current = pd.Timestamp(now)
+    if asset!="FOREX:EURUSD" or current.tzinfo is None or len(frame)<30:
+        states.clear()
+        return []
+    session=market_status(current.to_pydatetime())
+    candle=pd.Timestamp(frame.index[-1])
+    if (not session["open"] or candle.tzinfo is None
+        or candle<pd.Timestamp(session["start"])
+        or not 0<=(current-candle-pd.Timedelta(minutes=1)).total_seconds()<=150
+        or not frame.index.is_monotonic_increasing or not frame.index.is_unique
+        or any((b-a)!=pd.Timedelta(minutes=1) for a,b in zip(frame.index[-4:-1],frame.index[-3:]))):
+        states.clear()
+        return []
+    entry=current.floor("min")+pd.Timedelta(minutes=1)
+    rows=[]
+    for expiry,version in INDEPENDENT_VERSIONS.items():
+        if not can_schedule(current.to_pydatetime(),entry.to_pydatetime(),expiry=expiry):
+            states.pop(expiry,None)
+            continue
+        eligible=[]
+        for direction in ("CALL","PUT"):
+            detail=diagnostics.get(direction) or {}
+            try:
+                score=float(detail["score"])
+                passed,checks=horizon_filter(expiry,detail)
+                if passed and math.isfinite(score) and 0<=score<=100:
+                    eligible.append((direction,score,detail,checks))
+            except (KeyError,ValueError,TypeError,OverflowError):
+                continue
+        direction=eligible[0][0] if len(eligible)==1 else "AGUARDAR"
+        state,advanced=advance_confirmation(states.get(expiry),direction,candle,max_gap_seconds=180)
+        if state is None:
+            states.pop(expiry,None)
+            continue
+        states[expiry]=state
+        if not should_revalidate(state,advanced,2) or (entry-current).total_seconds()<10:
+            continue
+        if not quote or quote.get("provider")!="twelvedata" or quote.get("transport")!="websocket" or not quote_is_current(quote,current,max_age_seconds=15):
+            continue
+        direction,score,detail,checks=eligible[0]
+        try:
+            qtime=pd.Timestamp(quote["quote_timestamp"])
+            qprice=float(quote["price"])
+            close=float(frame.close.iloc[-1])
+            atr=float(detail["metrics"]["atr_pct_1m"])*close/100
+            if not all(math.isfinite(v) and v>0 for v in (qprice,close,atr)) or not candle+pd.Timedelta(minutes=1)<=qtime<=current:
+                continue
+            movement=(qprice-close)*(1 if direction=="CALL" else -1)/atr
+            if not 0<=movement<=1:
+                continue
+        except (KeyError,TypeError,ValueError,OverflowError):
+            continue
+        features={"lab_only":True,"independent":True,"eligible":True,
+                  "filter_checks":checks,"technical_checks":detail["checks"],"metrics":detail["metrics"],
+                  "confirmations":state["count"],"quote_timestamp":qtime.isoformat(),
+                  "quote_move_atr":round(movement,6),"quote_age_seconds":(current-qtime).total_seconds(),
+                  "broker_verified":False}
+        pair=create_trials("twelvedata",asset,candle,current,direction,score,features,strategy_version=version)
+        row=next(r for r in pair if r["expiration_minutes"]==expiry)
+        row["eligible"]=True
+        rows.append(row)
+    return rows
+
+def record_independent(db,asset,frame,diagnostics,quote,now=None):
+    current=pd.Timestamp(datetime.now(timezone.utc) if now is None else now)
+    rows=independent_rows(asset,frame,diagnostics,quote,current,INDEPENDENT_STATE)
+    if not rows:
+        return 0
+    from iq_digital_sessions import can_schedule
+    actual=pd.Timestamp(datetime.now(timezone.utc) if now is None else now)
+    rows=[r for r in rows if (pd.Timestamp(r["entry_at"])-actual).total_seconds()>=10
+          and can_schedule(actual.to_pydatetime(),r["entry_at"],expiry=r["expiration_minutes"])]
+    if not rows:
+        return 0
+    inserted=db.table(TABLE).upsert(rows,on_conflict=",".join(KEYS),ignore_duplicates=True).execute().data or []
+    for row in inserted:
+        expiry=row["expiration_minutes"]
+        if expiry in INDEPENDENT_STATE:
+            INDEPENDENT_STATE[expiry]["revalidated"]=True
+    return len(inserted)
+
 def run_lab_cycle(asset, frame, events, diagnostics, client=None, now=None, quote=None, samples=()):
     """Run after official notifications. Evaluate both accepted and rejected."""
     from historico import obter_cliente
@@ -116,5 +205,11 @@ def run_lab_cycle(asset, frame, events, diagnostics, client=None, now=None, quot
         for key in KEYS:
             query=query.eq(key,row[key])
         settled += len(query.execute().data or [])
-    return {"recorded":recorded,"settled":settled,"eligible":sum(r["eligible"] for r in rows),
+    independent=0
+    try:
+        independent=record_independent(db,asset,frame,diagnostics,quote,now)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).warning("Laboratório independente indisponível.")
+    return {"recorded":recorded,"independent_recorded":independent,"settled":settled,"eligible":sum(r["eligible"] for r in rows),
             "baseline_skipped":bool(events and not rows)}
