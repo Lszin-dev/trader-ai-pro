@@ -22,17 +22,26 @@ from dual_dashboard import (session_gate, dual_performance, laboratories, reliab
 st.set_page_config(page_title="TRADER AI PRO", page_icon="📈", layout="wide", initial_sidebar_state="collapsed")
 st.markdown("""
 <style>
-.block-container {max-width: 1320px; padding-top: 5rem; padding-bottom: 3rem;}
+[data-testid="stMainBlockContainer"], .block-container {
+    max-width: 1320px;
+    padding-top: 6rem !important;
+    padding-bottom: 3rem;
+}
+[data-testid="stMain"], [data-testid="stAppViewContainer"] {
+    scroll-padding-top: 5rem;
+}
 [data-testid="stMetric"] {background:#111c2d; border:1px solid #26364a; padding: .85rem; border-radius:12px; height:100%;}
 [data-testid="stMetricValue"] {font-size:clamp(1rem,2vw,1.65rem);}
 [data-testid="stMetricLabel"] {color:#a6b6ca;}
 [data-testid="stVerticalBlockBorderWrapper"] {border-radius:14px;}
 .brand {letter-spacing:.18em;color:#5eead4;font-size:.72rem;font-weight:700;margin-bottom:.35rem;}
-.hero {padding:1.3rem 1.5rem;border:1px solid #26364a;border-radius:16px;background:linear-gradient(115deg,#14283b,#101927);}
+.hero {margin-top:.5rem; padding:1.3rem 1.5rem;border:1px solid #26364a;border-radius:16px;background:linear-gradient(115deg,#14283b,#101927);}
 .hero h1 {font-size:clamp(1.6rem,4vw,2.5rem);margin:0;color:#f1f5f9;line-height:1.2;}
 .hero p {color:#b1bfd0;margin:.5rem 0 0;font-size:.92rem;}
 @media(max-width:760px) {
-.block-container {padding:4.75rem .8rem 2rem;}
+[data-testid="stMainBlockContainer"], .block-container {
+    padding: 5.5rem .8rem 2rem !important;
+}
 .hero {padding:1rem;}
 [data-testid="stMetric"] {padding:.65rem;}
 [data-testid="stMetricValue"] {font-size:1.2rem;}
