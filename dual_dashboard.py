@@ -240,3 +240,37 @@ def forex_monitor(rows,chart_callback,advanced):
     if not allowed: st.caption(session.get("reason","Estado da agenda indisponível."))
     st.caption("Abertura da corretora não verificada ao vivo.")
     chart_callback(row,advanced)
+
+@st.fragment(run_every="60s")
+def learning_panel():
+    st.subheader("IA • Laboratório de aprendizado")
+    st.caption("Pesquisa retrospectiva independente M1/M5 · sem sinais automáticos · sem validação IQ Option.")
+    try:
+        rows=obter_cliente().table("monitoramento_estado").select("detalhes,atualizado_em").eq("provider","twelvedata").eq("ativo","_WORKER").limit(1).execute().data
+        report=(rows[0].get("detalhes") or {}).get("learning_lab") or {}
+    except Exception:
+        report={}
+    if report.get("state")!="observed":
+        st.info("Relatório de aprendizado ainda indisponível. Nenhum modelo foi liberado.")
+        return
+    st.caption("Dados até "+brt(report.get("cutoff"))+" BRT · janela de até 90 dias")
+    audit=report.get("audit") or {}
+    a,b=st.columns(2)
+    a.metric("Registros brutos",audit.get("raw_rows","—"))
+    b.metric("Avaliações utilizáveis",audit.get("usable","—"))
+    st.caption("Duplicatas por perfil, empates, conflitos e dados incompletos não são exemplos de treino.")
+    for expiry in ("1","5"):
+        d=(report.get("horizons") or {}).get(expiry,{})
+        st.markdown("**M"+expiry+" — pesquisa**")
+        a,b,c=st.columns(3)
+        a.metric("Treino",d.get("train_n",0))
+        b.metric("Teste posterior",d.get("test_n",0))
+        c.metric("Dias",d.get("days",0))
+        if d.get("state")!="retrospective_only":
+            st.info("Amostra insuficiente: mínimo 100 treino, 50 teste, 5 dias de treino e 2 dias de teste, com ambas as classes no treino.")
+        else:
+            a,b=st.columns(2)
+            a.metric("Acurácia retrospectiva",f"{100*d['model_accuracy']:.1f}%")
+            b.metric("Referência classe majoritária",f"{100*d['baseline_accuracy']:.1f}%")
+            st.caption(f"Brier modelo: {d['model_brier']:.4f} · referência: {d['baseline_brier']:.4f} (menor é melhor).")
+    st.warning("Não é previsão de acerto na corretora. Testes retrospectivos repetidos não são validação prospectiva. Nenhuma promoção automática.")

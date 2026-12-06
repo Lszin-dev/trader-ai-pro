@@ -52,7 +52,7 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
 LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
-WORKER_REVISION = "2026-12-06-independent-horizons-v25"
+WORKER_REVISION = "2026-12-06-learning-lab-v26"
 _TELEGRAM_DISCOVERED = False
 STREAM_ENABLED = os.getenv("TWELVE_DATA_STREAM_ENABLED", "true").lower() == "true"
 _STREAM = None
@@ -126,6 +126,9 @@ def _persist_state(provider: str, result: Dict[str, object], data_1m=None) -> No
         latest_data = None
         details = {"modo": "OBSERVACAO", "worker_revision": WORKER_REVISION}
         details.update(result.get("details") or {})
+        if str(result.get("asset"))=="_WORKER" and provider=="twelvedata":
+            from learning_lab import REPORT
+            details["learning_lab"]=REPORT
         if provider=="twelvedata":
             details["digital_session"]=digital_status()
             details["forex_session"]=forex_session_status()
@@ -662,6 +665,10 @@ def main():
                     obter_cliente().rpc("refresh_dual_dashboard_v1",{}).execute()
                 except Exception:
                     logger.warning("Resumo Dual Mode indisponível; monitoramento preservado.")
+                # Offline research only when both scheduled markets are closed.
+                if not digital_status()["open"] and not forex_session_status()["open"]:
+                    from learning_lab import refresh_if_due
+                    refresh_if_due()
             if (ACTIVE_PROVIDER == "twelvedata" and ADAPTIVE_SCAN_ENABLED
                     and not totals["errors"] and forex_market_status()["open"]):
                 pending = any(0 < int(state["count"]) < MIN_CANDIDATE_CONFIRMATIONS

@@ -17,7 +17,7 @@ from strategy import analyze_market
 from reliability import quote_is_current
 from research import STRATEGY_VERSION
 from dual_dashboard import (session_gate, dual_performance, laboratories, reliability_panel,
-                            telegram_panel, forex_monitor)
+                            telegram_panel, forex_monitor, learning_panel)
 
 st.set_page_config(page_title="TRADER AI PRO", page_icon="📈", layout="wide", initial_sidebar_state="collapsed")
 st.markdown("""
@@ -493,7 +493,7 @@ def forex_market(advanced):
 model=st.radio("Modalidade",["Digital","Forex"],horizontal=True,key="dual_model")
 mode=st.radio("Modo de visualização",["Essencial","Detalhado"],horizontal=True,help="Detalhado abre indicadores e rastreabilidade.")
 advanced=mode=="Detalhado"
-section=st.radio("Área de trabalho",["Mercado","Desempenho","Laboratórios","Validação","Telegram","Consulta manual"],horizontal=True)
+section=st.radio("Área de trabalho",["Mercado","Desempenho","Laboratórios","Aprendizado IA","Validação","Telegram","Consulta manual"],horizontal=True)
 if section=="Mercado":
     if model=="Digital":
         monitor(advanced)
@@ -505,6 +505,8 @@ elif section=="Desempenho":
         performance()
 elif section=="Laboratórios":
     laboratories(advanced)
+elif section=="Aprendizado IA":
+    learning_panel()
 elif section=="Validação":
     reliability_panel()
 elif section=="Telegram":

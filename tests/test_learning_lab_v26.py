@@ -1,0 +1,51 @@
+import unittest
+from datetime import timedelta
+import pandas as pd
+from learning_lab import prepare,build_report,fit,refresh_if_due
+
+def row(entry,expiry=1,green=True,profile="technical-v2.1"):
+    entry=pd.Timestamp(entry)
+    return {"provider":"twelvedata","ativo":"FOREX:EURUSD","strategy_version":profile,
+            "direction":"CALL","expiration_minutes":expiry,"entry_at":entry.isoformat(),
+            "target_at":(entry+pd.Timedelta(minutes=expiry)).isoformat(),
+            "candle_time":(entry-pd.Timedelta(minutes=2)).isoformat(),
+            "observed_at":(entry-pd.Timedelta(seconds=50)).isoformat(),
+            "registered_at":(entry-pd.Timedelta(seconds=40)).isoformat(),
+            "evaluated_at":(entry+pd.Timedelta(minutes=expiry+2)).isoformat(),
+            "score":80,"features":{"metrics":{"rsi_1m":55,"atr_pct_1m":0.01,"atr_pct_5m":0.02,"ema_gap_5m_atr":0.5,"trend_consistency_5m":100,"momentum_3m":0.0001}},
+            "status":"ACERTO" if green else "ERRO","entry_price":1.1,"final_price":1.1001 if green else 1.0999}
+
+class LearningTests(unittest.TestCase):
+    def setUp(self):
+        self.t=pd.Timestamp("2026-12-01T12:00:00Z")
+        self.cutoff=pd.Timestamp("2026-12-10T03:00:00Z")
+    def test_dedup(self):
+        r=row(self.t)
+        data,a=prepare([r,dict(r,strategy_version="experimental-balanced-v1")],self.cutoff)
+        self.assertEqual(len(data),1)
+        self.assertEqual(a["raw_rows"],2)
+    def test_conflict(self):
+        self.assertEqual(len(prepare([row(self.t),row(self.t,green=False,profile="experimental-balanced-v1")],self.cutoff)[0]),0)
+    def test_late_label(self):
+        self.assertEqual(len(prepare([dict(row(self.t),evaluated_at=self.cutoff.isoformat())],self.cutoff)[0]),0)
+    def test_future_registration(self):
+        self.assertEqual(len(prepare([dict(row(self.t),registered_at=self.t.isoformat())],self.cutoff)[0]),0)
+    def test_small_sample_not_fit(self):
+        report=build_report([row(self.t)],self.cutoff)
+        self.assertEqual(report["horizons"]["1"]["state"],"insufficient_sample")
+        self.assertEqual(report["horizons"]["5"]["usable"],0)
+    def test_fit_and_chronological_holdout(self):
+        rows=[row(self.t+pd.Timedelta(days=d,minutes=i*6),green=(i%2==0)) for d in range(8) for i in range(30)]
+        report=build_report(rows,self.cutoff)
+        m=report["horizons"]["1"]
+        self.assertEqual(m["state"],"retrospective_only")
+        self.assertEqual(m["train_n"],180)
+        self.assertEqual(m["test_n"],60)
+        self.assertEqual(m["test_start"],"2026-12-07")
+        self.assertTrue(0<=m["model_brier"]<=1)
+    def test_no_future_label_in_train(self):
+        rows=[row(self.t+pd.Timedelta(days=d,minutes=i*6),green=(i%2==0)) for d in range(8) for i in range(30)]
+        rows[0]["evaluated_at"]="2026-12-07T12:00:00Z"
+        m=build_report(rows,self.cutoff)["horizons"]["1"]
+        self.assertEqual(m["purged"],1)
+        self.assertEqual(m["train_n"],179)
