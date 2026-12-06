@@ -178,18 +178,11 @@ def laboratories(advanced):
 @st.fragment(run_every="30s")
 def reliability_panel():
     st.subheader("Confiabilidade e auditoria")
+    from iq_compatibility import render_iq_compatibility
+    render_iq_compatibility()
+    st.divider()
     report=get_report()
     if report is None: return
-    b=report.get("broker") or {}
-    st.markdown("**IQ Option — comparações documentadas**")
-    a,c=st.columns(2)
-    a.metric("Comparações",b.get("compared","—"))
-    c.metric("Coincidentes",b.get("agree","—"))
-    a,c=st.columns(2)
-    a.metric("Divergências",b.get("disagree","—"))
-    c.metric("Maior diferença final (pip)",b.get("max_close_error_pips","—"))
-    st.caption("Somente evidências fornecidas e revisadas; não há feed autenticado da corretora. Amostra selecionada, não taxa real de assertividade.")
-    st.caption(f"Base Digital: {report.get('digital_total','—')} avaliações únicas; evidências não implicam cobertura de operações da corretora.")
     p=period("audit_period")
     audit=next(iter(period_rows(report,"audit",p)),{})
     st.markdown("**Infraestrutura e consistência Twelve Data**")
