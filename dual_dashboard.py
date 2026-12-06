@@ -160,7 +160,7 @@ def laboratories(advanced):
     report=get_report()
     if report is None: return
     p=period("lab_period")
-    f=st.selectbox("Experimento",["Horizonte","Reversão","Extensão","WS x REST"],key="lab_filter")
+    f=st.selectbox("Experimento",["Horizonte","Horizonte independente","Reversão","Extensão","WS x REST"],key="lab_filter")
     rows=[dict(r,bucket=BUCKETS.get(r["bucket"],r["bucket"])) for r in period_rows(report,"labs",p) if r["filter"]==f]
     if f=="WS x REST":
         c=Counter()
@@ -168,6 +168,8 @@ def laboratories(advanced):
         a,b=st.columns(2)
         a.metric("Coincidentes",c["Coincidente"]); b.metric("Divergentes",c["Divergente"])
         st.caption(f"Não medidos: {c['Não medido']}. Concordância entre transportes da mesma fonte, não com a IQ Option.")
+    elif f=="Horizonte independente":
+        st.caption("Candidatos elegíveis registrados prospectivamente sem depender do alerta oficial. Não há grupo rejeitado nem evidência de execução na corretora.")
     else:
         st.caption("Compare aprovados e rejeitados separadamente; não medido inclui registros anteriores à implantação.")
     table_groups(rows,["direction","expiry","bucket"],["Direção","Minutos","Grupo"])
