@@ -4,6 +4,7 @@ from threading import RLock
 
 from iq_mcp_client import OfflineMCPClient, ScriptedTransport
 from iq_mcp_feed import IQMarketDataError, MARKETS, Market, SharedReadBudget, _utc
+from iq_mcp_health import ProductHealthGuard
 
 
 @dataclass(frozen=True)
@@ -30,7 +31,7 @@ class OfflineMarketMonitor:
     monopolizing the scan. No result is a trade recommendation.
     """
 
-    def __init__(self, transports, *, budget=None, max_assets=2, cache_enabled=True):
+    def __init__(self, transports, *, budget=None, max_assets=2, cache_enabled=True, health=None):
         if not isinstance(transports, dict) or not transports or not set(transports) <= {"digital", "forex"}:
             raise IQMarketDataError("Produtos simulados inválidos.")
         if any(type(t) is not ScriptedTransport for t in transports.values()):
@@ -41,6 +42,11 @@ class OfflineMarketMonitor:
             budget = SharedReadBudget()
         if type(budget) is not SharedReadBudget:
             raise IQMarketDataError("Orçamento inválido.")
+        if health is None:
+            health = ProductHealthGuard()
+        if type(health) is not ProductHealthGuard:
+            raise IQMarketDataError("Proteção de saúde inválida.")
+        self._health = health
         self._clients = {
             product: OfflineMCPClient(product, transport, budget, cache_enabled=cache_enabled)
             for product, transport in transports.items()
@@ -70,17 +76,26 @@ class OfflineMarketMonitor:
         if type(min_count) is not int or not 1 <= min_count <= count:
             raise IQMarketDataError("Histórico mínimo inválido.")
         with self._lock:
-            available, unavailable = set(), []
+            available, unavailable, blocked = set(), [], []
+            outcomes = {}
             for product, client in self._clients.items():
+                if not self._health.allow(product):
+                    blocked.append(product)
+                    continue
+                outcomes[product] = "NEUTRAL"
                 try:
                     available.update(client.list_available_markets())
                 except IQMarketDataError:
                     unavailable.append(product)
+                    outcomes[product] = "FAILURE"
 
             ordered = self._universe[self._cursor:] + self._universe[:self._cursor]
             results = []
             attempted = 0
             for market in ordered:
+                if market.product in blocked:
+                    results.append(ScanResult(market, "HEALTH_COOLDOWN"))
+                    continue
                 if market.product in unavailable:
                     results.append(ScanResult(market, "DISCOVERY_UNAVAILABLE"))
                     continue
@@ -99,7 +114,17 @@ class OfflineMarketMonitor:
                     m5 = client.get_market_candles(market.name, size=300, now=reference,
                                                    count=count, min_count=min_count)
                 except IQMarketDataError:
+                    outcomes[market.product] = "FAILURE"
                     results.append(ScanResult(market, "DATA_UNAVAILABLE"))
                     continue
+                if outcomes[market.product] != "FAILURE":
+                    outcomes[market.product] = "SUCCESS"
                 results.append(ScanResult(market, "PAIR_VALIDATED", m1, m5))
+            for product, outcome in outcomes.items():
+                self._health.record(product, outcome)
+            # A fault anywhere in a product cycle invalidates the other
+            # pairs from that same cycle; never reuse them as fallback.
+            results = [ScanResult(r.market, "PRODUCT_CYCLE_INVALID")
+                       if r.status == "PAIR_VALIDATED" and outcomes.get(r.market.product) == "FAILURE"
+                       else r for r in results]
             return ScanReport(tuple(results), tuple(unavailable))
