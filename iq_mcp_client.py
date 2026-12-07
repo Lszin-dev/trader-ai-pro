@@ -10,6 +10,8 @@ import threading
 
 from iq_mcp_feed import IQMarketDataError, SharedReadBudget, market_for, require_open, closed_candles
 
+from iq_mcp_cache import ClosedCandleCache
+
 VERSIONS = frozenset(("2025-03-26", "2025-06-18", "2025-11-25"))
 MARKET_TOOLS = frozenset(("list_assets", "get_candles", "get_limits"))
 MAX_BYTES = 2 * 1024 * 1024
@@ -76,11 +78,14 @@ class OfflineMCPClient:
     Actual server transport/session headers and account-wide quotas are
     not implemented here; authorization and production wiring remain gated.
     """
-    def __init__(self, product, transport, budget):
+    def __init__(self, product, transport, budget, *, cache_enabled=False):
         if product not in ("digital", "forex"):
             raise MCPFixtureError("Produto não suportado.")
         if type(transport) is not ScriptedTransport or type(budget) is not SharedReadBudget:
             raise MCPFixtureError("Somente transporte simulado e orçamento local.")
+        if type(cache_enabled) is not bool:
+            raise MCPFixtureError("Configuração de cache inválida.")
+        self._cache = ClosedCandleCache() if cache_enabled else None
         self.product = product
         self._transport = transport
         self._budget = budget
@@ -94,6 +99,8 @@ class OfflineMCPClient:
         self._ready = False
         self._version = None
         self._tools.clear()
+        if self._cache is not None:
+            self._cache.clear()
 
     def _rpc(self, method, params=None, *, notification=False):
         if method not in ("initialize", "notifications/initialized", "tools/list", "tools/call"):
@@ -197,12 +204,26 @@ class OfflineMCPClient:
                     or type(count) is not int or not 1 <= count <= 1000
                     or type(min_count) is not int or not 1 <= min_count <= count):
                 raise MCPFixtureError("Parâmetros de histórico inválidos.")
-            assets = self._call("list_assets", {"only_enabled": False}).get("assets")
-            require_open(market, assets)
-            data = self._call("get_candles", {"asset_id": market.asset_id, "size": size, "count": count})
-            frame = closed_candles(data, size=size, now=now, min_count=min_count)
-            frame.attrs.update(product=market.product, asset_id=market.asset_id, asset=market.name)
-            return frame
+            try:
+                # Always recheck market status, even if the history is cached.
+                assets = self._call("list_assets", {"only_enabled": False}).get("assets")
+                require_open(market, assets)
+                frame = None
+                if self._cache is not None:
+                    frame = self._cache.get(market, size=size, count=count, min_count=min_count, now=now)
+                hit = frame is not None
+                if not hit:
+                    data = self._call("get_candles", {"asset_id": market.asset_id, "size": size, "count": count})
+                    frame = closed_candles(data, size=size, now=now, min_count=min_count)
+                frame.attrs.update(product=market.product, asset_id=market.asset_id, asset=market.name,
+                                   cache_hit=hit)
+                if self._cache is not None and not hit:
+                    self._cache.put(market, frame, size=size, count=count, min_count=min_count, now=now)
+                return frame
+            except Exception:
+                if self._cache is not None:
+                    self._cache.clear()
+                raise
 
     def get_declared_limits(self):
         with self._lock:
