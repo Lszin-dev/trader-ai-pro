@@ -111,22 +111,23 @@ def _metrics(items):
     accepted = decisive + counts["TIE"] + counts["PENDING"]
     days = len({entry.tz_convert(BRT).date() for _, entry, _, outcome in items
                 if outcome in ("GREEN", "RED")})
-    # Nonoverlapping accepted, decisive windows, chronological greedy selection.
+    # Select nonoverlapping accepted windows before inspecting their outcomes.
     # This reduces one dependency but does not establish statistical independence.
     nonoverlap = []
     last_end = None
     for row, entry, target, outcome in sorted(items, key=lambda x: x[1]):
-        if outcome not in ("GREEN", "RED"):
+        if row.decision != "ACCEPTED":
             continue
         if last_end is None or entry >= last_end:
-            nonoverlap.append(outcome)
+            nonoverlap.append((entry, outcome))
             last_end = target
-    green = nonoverlap.count("GREEN")
-    n = len(nonoverlap)
+    decisive_windows = [(entry, outcome) for entry, outcome in nonoverlap
+                        if outcome in ("GREEN", "RED")]
+    green = sum(outcome == "GREEN" for _, outcome in decisive_windows)
+    n = len(decisive_windows)
     interval = _wilson(green, n)
     rate = counts["GREEN"]/decisive if decisive else None
-    nonoverlap_days = len({entry.tz_convert(BRT).date() for _, entry, _, outcome in items
-                           if outcome in ("GREEN", "RED")})
+    nonoverlap_days = len({entry.tz_convert(BRT).date() for entry, _ in decisive_windows})
     # Sample eligibility is descriptive only, not a promotion or significance test.
     sufficient = n >= MIN_TEST_DECISIVE and nonoverlap_days >= MIN_TEST_DAYS
     return {
@@ -139,8 +140,10 @@ def _metrics(items):
         "cancel_reasons": dict(Counter(row.reason for row, _, _, outcome in items
                                        if outcome == "CANCELLED")),
         "nonoverlap_decisive": n, "nonoverlap_green": green,
+        "nonoverlap_decisive_days": nonoverlap_days,
         "nonoverlap_green_rate": green/n if n else None,
         "wilson_95_descriptive": interval,
+        "independence_established": False,
         "sample_sufficient_for_review": sufficient,
         "target_point_reached": bool(sufficient and rate is not None and rate >= TARGET
                                      and green/n >= TARGET),
