@@ -8,7 +8,7 @@ from copy import deepcopy
 import json
 import threading
 
-from iq_mcp_feed import IQMarketDataError, SharedReadBudget, market_for, require_open, closed_candles
+from iq_mcp_feed import IQMarketDataError, SharedReadBudget, MARKETS, market_for, require_open, closed_candles
 
 from iq_mcp_cache import ClosedCandleCache
 
@@ -220,6 +220,28 @@ class OfflineMCPClient:
                 if self._cache is not None and not hit:
                     self._cache.put(market, frame, size=size, count=count, min_count=min_count, now=now)
                 return frame
+            except Exception:
+                if self._cache is not None:
+                    self._cache.clear()
+                raise
+
+    def list_available_markets(self):
+        """Discover validated, explicitly open markets from a fresh fixture."""
+        with self._lock:
+            try:
+                assets = self._call("list_assets", {"only_enabled": False}).get("assets")
+                if not isinstance(assets, list):
+                    raise MCPFixtureError("Lista de ativos inválida.")
+                available = []
+                for market in MARKETS.values():
+                    if market.product != self.product:
+                        continue
+                    try:
+                        require_open(market, assets)
+                    except IQMarketDataError:
+                        continue
+                    available.append(market)
+                return tuple(available)
             except Exception:
                 if self._cache is not None:
                     self._cache.clear()
