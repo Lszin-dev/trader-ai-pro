@@ -5,6 +5,7 @@ on:
     branches:
       - development/automation-ai-foundation
       - development/iq-compatibility-v27
+      - development/result-integrity-v27-1
   pull_request:
     branches:
       - main
