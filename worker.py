@@ -30,6 +30,7 @@ from quote_timing import wait_for_fresh_quote
 from research import create_trials, record_trials, settle_pending
 from shadow_research import observe_profiles, register_profiles
 from telegram_results import record_signal_receipt, poll_results_and_daily
+from digital_publication_guard import digital_publication_enabled, digital_publication_state
 from telegram_alerts import note_prealert_status, expire_prealerts, notify_prealert, notify_group_events, discover_group, group_configured, enabled as telegram_enabled, send_text
 
 
@@ -52,7 +53,7 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
 LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
-WORKER_REVISION = "2026-12-06-learning-lab-v26"
+WORKER_REVISION = "2026-12-08-result-integrity-v27.1"
 _TELEGRAM_DISCOVERED = False
 STREAM_ENABLED = os.getenv("TWELVE_DATA_STREAM_ENABLED", "true").lower() == "true"
 _STREAM = None
@@ -133,7 +134,8 @@ def _persist_state(provider: str, result: Dict[str, object], data_1m=None) -> No
             details["digital_session"]=digital_status()
             details["forex_session"]=forex_session_status()
             details["forex_signals_allowed"]=bool(can_schedule_forex() and result.get("status")=="observed" and not details.get("quota_guard") and data_1m is not None and not data_1m.empty)
-            details["new_signals_allowed"]=bool(can_schedule() and result.get("status")=="observed" and not details.get("quota_guard") and details.get("market_open") is not False)
+            details["digital_publication"]=digital_publication_state()
+            details["new_signals_allowed"]=bool(digital_publication_enabled() and can_schedule() and result.get("status")=="observed" and not details.get("quota_guard") and details.get("market_open") is not False)
         if data_1m is not None and not data_1m.empty:
             latest_data = data_1m.index[-1] + pd.Timedelta(minutes=1)
             now = pd.Timestamp.now(tz="UTC")
@@ -448,12 +450,17 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                     research_details["source_integrity"] = {"state":"unavailable","broker_verified":False}
         outcome["details"]["research"] = research_details
         telegram_events = [event for event in telegram_events if can_schedule(entry=event["entry_at"])]
-        if telegram_events:
+        publication = digital_publication_state()
+        research_details["digital_publication"] = publication
+        if not publication["publication_enabled"]:
+            outcome["signal"] = "AGUARDAR"
+            outcome["reason"] += " Pesquisa Digital ativa; novos alertas suspensos durante validação."
+        if telegram_events and publication["publication_enabled"]:
             delivery = notify_group_events(telegram_events, receipt=record_signal_receipt)
             logger.info("Telegram: %s; observações novas=%s.", delivery, len(telegram_events))
         # Preview is independent, after confirmed notifications and persistence.
         # No additional market requests or changes to research criteria.
-        if RESEARCH_ENABLED:
+        if RESEARCH_ENABLED and publication["publication_enabled"]:
             candidates = dict(research_details.get("experimental_profiles") or {})
             candidates["conservador"] = {"candidate": outcome["signal"], "confirmations": streak}
             note_prealert_status(asset_key, candidates, MIN_CANDIDATE_CONFIRMATIONS,
