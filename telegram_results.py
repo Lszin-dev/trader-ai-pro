@@ -103,7 +103,15 @@ def result_messages(receipt, rows):
             if not matched:
                 continue
             statuses = {r["status"] for _,r in matched}
-            title = STATUS[next(iter(statuses))] if len(statuses)==1 else "⚠️ RESULTADOS POR PERFIL • SIMULAÇÃO"
+            # A small movement in the underlying provider is sensitive to feed
+            # differences. Preserve the computed outcome; never assert a broker fill.
+            margins = [signed_pips(receipt["asset"],receipt["direction"],
+                       r.get("entry_price"),r.get("final_price")) for _,r in matched
+                       if r["status"] in ("ACERTO","ERRO","EMPATE")]
+            sensitive = any(m is not None and abs(m)<=0.5 for m in margins)
+            title = ("⚠️ RESULTADO A CONFERIR • SIMULAÇÃO" if sensitive else
+                     STATUS[next(iter(statuses))] if len(statuses)==1 else
+                     "⚠️ RESULTADOS POR PERFIL • SIMULAÇÃO")
             start_local=_local(receipt["entry"])
             end_local=_local(matched[0][1]["target_at"])
             end_display=end_local[6:] if start_local[:5]==end_local[:5] else end_local
@@ -118,7 +126,7 @@ def result_messages(receipt, rows):
                 groups[key].append(PROFILE_NAMES[profile])
             for (status,entry_price,final_price),profiles in groups.items():
                 label = ", ".join(profiles)
-                if len(groups)==1 and len(statuses)==1:
+                if len(groups)==1 and len(statuses)==1 and not sensitive:
                     lines.append(f"🧠 Perfis: {label}")
                 else:
                     lines.append(f"{STATUS[status]} — {label}")
@@ -129,6 +137,8 @@ def result_messages(receipt, rows):
                         lines.append(f"Margem: {move:+.2f} pip" + (" ⚠️ pequena" if abs(move)<=0.5 else ""))
             lines.extend([f"#{receipt['reference'][:12]} • Twelve Data/demo",
                           "⚠️ IQ Option: não verificado."])
+            if sensitive:
+                lines.append("Margem ≤ 0,5 pip: resultado da corretora pode divergir; aguarda conferência.")
             yield expiry,"\n".join(lines)
 
 def daily_message(day,rows):
