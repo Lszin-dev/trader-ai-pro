@@ -182,6 +182,10 @@ def run_lab_cycle(asset, frame, events, diagnostics, client=None, now=None, quot
         for row in rows:
             row["features"]["reversal_guard_v1"] = timing
             row["features"]["extension_guard_v1"] = extension_hypothesis(row["features"].get("metrics") or {})
+            from signal_quality_lab import study_quality
+            row["features"]["quality_hypotheses_v1"] = study_quality(
+                frame,row["direction"],current,quote,timing,
+                row["features"]["extension_guard_v1"],row["expiration_minutes"])
         result = db.table(TABLE).upsert(rows,on_conflict=",".join(KEYS),ignore_duplicates=True).execute()
         recorded = len(result.data or [])
     due = current-pd.Timedelta(minutes=1)
