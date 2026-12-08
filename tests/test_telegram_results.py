@@ -135,3 +135,30 @@ class ResultTests(unittest.TestCase):
         with patch("telegram_results.send_result_card",return_value="sent") as card:
             self.assertEqual(send_result_reply(message,dict(self.receipt,telegram_message=link)),"sent")
             card.assert_called_once_with(message,"GREEN",reply_to=link)
+
+    def test_small_margin_both_directions_require_review_without_relabeling(self):
+        for direction,final,status,label in (
+                ("CALL",1.09997,"ERRO","RED SIMULADO"),
+                ("CALL",1.10003,"ACERTO","GREEN SIMULADO"),
+                ("PUT",1.10005,"ERRO","RED SIMULADO"),
+                ("PUT",1.09995,"ACERTO","GREEN SIMULADO"),
+                ("CALL",1.1,"EMPATE","EMPATE SIMULADO")):
+            with self.subTest(direction=direction,status=status):
+                receipt=dict(self.receipt,direction=direction)
+                row=dict(self.row,direction=direction,final_price=final,status=status)
+                msg=list(result_messages(receipt,[row]))[0][1]
+                self.assertIn("RESULTADO A CONFERIR",msg.splitlines()[0])
+                self.assertIn(label,msg)
+                self.assertIn("aguarda conferência",msg)
+                link={"message_id":42,"chat_id":"-100123"}
+                with patch("telegram_results.send_text",return_value="sent") as sender:
+                    with patch("telegram_results.send_result_card") as card:
+                        self.assertEqual(send_result_reply(msg,dict(receipt,telegram_message=link)),"sent")
+                        sender.assert_called_once_with(msg,reply_to=link)
+                        card.assert_not_called()
+
+    def test_larger_margin_keeps_simulated_label(self):
+        row=dict(self.row,final_price=1.09994,status="ERRO")
+        msg=list(result_messages(self.receipt,[row]))[0][1]
+        self.assertIn("RED SIMULADO",msg.splitlines()[0])
+        self.assertNotIn("RESULTADO A CONFERIR",msg)
