@@ -2,6 +2,7 @@
 import os
 import pandas as pd
 from supabase import create_client
+from security_controls import supabase_origin
 
 
 # ==========================================
@@ -24,7 +25,7 @@ def obter_cliente():
                 "Configure SUPABASE_URL e SUPABASE_KEY."
             )
 
-    return create_client(url, chave)
+    return create_client(supabase_origin(url), chave)
 
 
 # ==========================================
