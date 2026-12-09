@@ -21,7 +21,9 @@ class FakeSession:
         self.last_url = None
         self.last_params = None
 
-    def get(self, url, params=None, timeout=None):
+    def get(self, url, params=None, timeout=None, *, allow_redirects=True, verify=None):
+        self.last_redirects=allow_redirects
+        self.last_verify=verify
         self.last_url = url
         self.last_params = params
         return FakeResponse(self.payload)
@@ -56,6 +58,27 @@ class TwelveDataFeedTests(unittest.TestCase):
         self.assertEqual(list(data.columns), ["open", "high", "low", "close"])
         self.assertEqual(session.headers["Authorization"], "apikey secret-test")
         self.assertNotIn("apikey", str(session.last_params))
+        self.assertIs(session.last_redirects,False)
+        self.assertIs(session.last_verify,True)
+
+    def test_rejects_untrusted_credential_destination(self):
+        for url in ("http://api.twelvedata.com","https://api.twelvedata.com.evil.test",
+                    "https://user@api.twelvedata.com","https://api.twelvedata.com:8443",
+                    "https://api.twelvedata.com/?key=x"):
+            with self.subTest(url=url),self.assertRaises(ValueError):
+                TwelveDataFeed(api_key="test",base_url=url)
+
+    def test_redirect_blocked(self):
+        session=FakeSession({})
+        session.get=lambda *a,**kw:FakeResponse({},302)
+        with self.assertRaisesRegex(TwelveDataError,"SECURITY_REDIRECT_BLOCKED"):
+            TwelveDataFeed(api_key="test",session=session).get_candles(now=self.now)
+
+    def test_provider_error_text_not_exposed(self):
+        session=FakeSession({"status":"error","message":"PRIVATE_UNTRUSTED_TEXT"})
+        with self.assertRaises(TwelveDataError) as ctx:
+            TwelveDataFeed(api_key="test",session=session).get_candles(now=self.now)
+        self.assertNotIn("PRIVATE_UNTRUSTED_TEXT",str(ctx.exception))
 
     def test_excludes_current_unclosed_candle(self):
         session = FakeSession({"values": make_values(self.now)})
