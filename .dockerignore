@@ -2,3 +2,4 @@
 !Dockerfile
 !requirements-worker.txt
 !*.py
+!requirements-backup.txt
