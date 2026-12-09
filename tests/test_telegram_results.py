@@ -101,7 +101,9 @@ class ResultTests(unittest.TestCase):
     def test_broker_not_verified_in_result_and_report(self):
         for status,word in (("ACERTO","🟢 GREEN SIMULADO"),("ERRO","🔴 RED SIMULADO")):
             msg=list(result_messages(self.receipt,[dict(self.row,status=status)]))[0][1]
-            self.assertIn(word,msg.splitlines()[0])
+            self.assertIn("RESULTADO A CONFERIR",msg.splitlines()[0])
+            self.assertIn(word,msg)
+            self.assertIn("Estimativa Twelve Data:",msg)
             self.assertIn("IQ Option: não verificado",msg)
             self.assertIn("Twelve Data/demo",msg)
             self.assertLessEqual(len(msg.splitlines()),8)
@@ -117,7 +119,8 @@ class ResultTests(unittest.TestCase):
         msg=list(result_messages(receipt,rows))[0][1]
         self.assertEqual(msg.count("Preço:"),1)
         self.assertIn("Conservadora, Equilibrada",msg)
-        self.assertIn("GREEN SIMULADO",msg.splitlines()[0])
+        self.assertIn("RESULTADO A CONFERIR",msg.splitlines()[0])
+        self.assertIn("GREEN SIMULADO",msg)
 
     def test_conflicting_profiles_do_not_get_unanimous_green_title(self):
         receipt=dict(self.receipt,members=[["conservador",self.obs],["equilibrado",self.obs]])
@@ -129,12 +132,15 @@ class ResultTests(unittest.TestCase):
         self.assertIn("RED SIMULADO",msg)
         self.assertEqual(msg.count("Preço:"),2)
 
-    def test_card_is_single_reply_with_caption(self):
+    def test_unverified_result_is_neutral_single_reply_even_for_large_margin(self):
         link={"message_id":42,"chat_id":"-100123"}
-        message=list(result_messages(self.receipt,[self.row]))[0][1]
-        with patch("telegram_results.send_result_card",return_value="sent") as card:
-            self.assertEqual(send_result_reply(message,dict(self.receipt,telegram_message=link)),"sent")
-            card.assert_called_once_with(message,"GREEN",reply_to=link)
+        for status in ("ACERTO","ERRO","EMPATE"):
+            message=list(result_messages(self.receipt,[dict(self.row,status=status)]))[0][1]
+            with patch("telegram_results.send_text",return_value="sent") as sender:
+                with patch("telegram_results.send_result_card") as card:
+                    self.assertEqual(send_result_reply(message,dict(self.receipt,telegram_message=link)),"sent")
+                    sender.assert_called_once_with(message,reply_to=link)
+                    card.assert_not_called()
 
     def test_small_margin_both_directions_require_review_without_relabeling(self):
         for direction,final,status,label in (
@@ -157,8 +163,10 @@ class ResultTests(unittest.TestCase):
                         sender.assert_called_once_with(msg,reply_to=link)
                         card.assert_not_called()
 
-    def test_larger_margin_keeps_simulated_label(self):
+    def test_larger_margin_also_requires_review(self):
         row=dict(self.row,final_price=1.09994,status="ERRO")
         msg=list(result_messages(self.receipt,[row]))[0][1]
-        self.assertIn("RED SIMULADO",msg.splitlines()[0])
-        self.assertNotIn("RESULTADO A CONFERIR",msg)
+        self.assertIn("RESULTADO A CONFERIR",msg.splitlines()[0])
+        self.assertIn("Estimativa Twelve Data: 🔴 RED SIMULADO",msg)
+        self.assertIn("aguarda conferência",msg)
+        self.assertNotIn("Margem ≤ 0,5 pip:",msg)
