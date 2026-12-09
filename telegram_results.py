@@ -64,10 +64,7 @@ def send_result_reply(message, receipt):
     original=receipt.get("telegram_message")
     if not original:
         return send_text(message+"\n📎 Referência textual: mensagem original sem vínculo disponível.")
-    header=message.splitlines()[0] if message else ""
-    status="GREEN" if header=="TRADER AI PRO | 🟢 GREEN SIMULADO" else "RED" if header=="TRADER AI PRO | 🔴 RED SIMULADO" else None
-    if status:
-        return send_result_card(message,status,reply_to=original)
+    # No colored outcome card without an independently verified settlement.
     return send_text(message, reply_to=original)
 
 def _send_once(db,key,kind,message,sender,*,payload=None):
@@ -109,9 +106,11 @@ def result_messages(receipt, rows):
                        r.get("entry_price"),r.get("final_price")) for _,r in matched
                        if r["status"] in ("ACERTO","ERRO","EMPATE")]
             sensitive = any(m is not None and abs(m)<=0.5 for m in margins)
-            title = ("⚠️ RESULTADO A CONFERIR • SIMULAÇÃO" if sensitive else
-                     STATUS[next(iter(statuses))] if len(statuses)==1 else
-                     "⚠️ RESULTADOS POR PERFIL • SIMULAÇÃO")
+            # The provider is not the broker's Digital settlement source.
+            # The December 9 audit found discrepancies even beyond 0.5 pip.
+            # Every outcome remains provisional regardless of margin.
+            title = ("⚠️ RESULTADO A CONFERIR • SIMULAÇÃO" if len(statuses)==1 else
+                     "⚠️ RESULTADOS POR PERFIL • A CONFERIR")
             start_local=_local(receipt["entry"])
             end_local=_local(matched[0][1]["target_at"])
             end_display=end_local[6:] if start_local[:5]==end_local[:5] else end_local
@@ -126,17 +125,14 @@ def result_messages(receipt, rows):
                 groups[key].append(PROFILE_NAMES[profile])
             for (status,entry_price,final_price),profiles in groups.items():
                 label = ", ".join(profiles)
-                if len(groups)==1 and len(statuses)==1 and not sensitive:
-                    lines.append(f"🧠 Perfis: {label}")
-                else:
-                    lines.append(f"{STATUS[status]} — {label}")
+                lines.append(f"Estimativa Twelve Data: {STATUS[status]} — {label}")
                 if status!="SEM_DADOS":
                     lines.append(f"Preço: {entry_price} → {final_price}")
                     move = signed_pips(receipt["asset"],receipt["direction"],entry_price,final_price)
                     if move is not None:
                         lines.append(f"Margem: {move:+.2f} pip" + (" ⚠️ pequena" if abs(move)<=0.5 else ""))
             lines.extend([f"#{receipt['reference'][:12]} • Twelve Data/demo",
-                          "⚠️ IQ Option: não verificado."])
+                          "⚠️ IQ Option: não verificado; aguarda conferência."])
             if sensitive:
                 lines.append("Margem ≤ 0,5 pip: resultado da corretora pode divergir; aguarda conferência.")
             yield expiry,"\n".join(lines)
