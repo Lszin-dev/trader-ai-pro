@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import logging
+from security_controls import operational_error
 import os
 import signal
 import time
@@ -152,7 +153,7 @@ def _persist_state(provider: str, result: Dict[str, object], data_1m=None) -> No
             detalhes=details,
         )
     except Exception as exc:
-        logger.error("Não foi possível atualizar o estado compartilhado do monitor: %s", exc)
+        logger.error(operational_error("DATABASE_STATE_UNAVAILABLE"))
 
 
 def _analyze_frames(asset_key: str, data_1m: pd.DataFrame) -> Dict[str, object]:
@@ -261,7 +262,7 @@ def _refresh_usage(feed) -> Dict[str, object]:
         _USAGE_SNAPSHOT = feed.get_usage()
         _DAILY_BUDGET.sync(_USAGE_SNAPSHOT)
     except Exception as exc:
-        logger.warning("Não foi possível consultar cota Twelve Data: %s", exc)
+        logger.warning(operational_error("QUOTA_UNAVAILABLE"))
     return dict(_USAGE_SNAPSHOT)
 
 
@@ -287,8 +288,8 @@ def scan_otcharts_symbol(feed, symbol: str) -> Dict[str, object]:
         _persist_state("otcharts", outcome, data_1m)
         return outcome
     except Exception as exc:
-        logger.warning("%s: monitoramento indisponível: %s", asset_key, exc)
-        outcome = {"asset": asset_key, "status": "error", "signal": "AGUARDAR", "evaluated": 0, "reason": str(exc), "details": {}}
+        logger.warning("%s: %s", asset_key, operational_error("MARKET_DATA_UNAVAILABLE"))
+        outcome = {"asset": asset_key, "status": "error", "signal": "AGUARDAR", "evaluated": 0, "reason": operational_error("MARKET_DATA_UNAVAILABLE"), "details": {}}
         _update_candidate_streak(asset_key, "AGUARDAR")
         _persist_state("otcharts", outcome)
         return outcome
@@ -322,7 +323,7 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
             try:
                 research_details["settled"] = settle_pending("twelvedata", asset_key, data_1m)
             except Exception:
-                logger.exception("Falha ao avaliar pesquisa; monitoramento continua.")
+                logger.warning(operational_error("RESEARCH_EVALUATION_UNAVAILABLE"))
                 research_details["error"] = "Falha na avaliação da pesquisa."
         if RESEARCH_ENABLED:
             try:
@@ -387,7 +388,7 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                                     "direction":outcome["signal"],"event_at":observed.isoformat(),
                                     "entry_at":rows[0]["entry_at"]})
                     except Exception:
-                        logger.exception("Falha ao registrar pesquisa; monitoramento continua.")
+                        logger.warning(operational_error("RESEARCH_WRITE_UNAVAILABLE"))
                         research_details["error"] = "Falha no registro da pesquisa."
                 if revalidation.get("valid"):
                     outcome["reason"] += " Revalidado neste ciclo no provedor; a cotação da corretora ainda precisa coincidir no instante da entrada."
@@ -435,7 +436,7 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                     research_details["experimental_quote_state"] = quote.get("state", "not_requested")
                     research_details["experimental_quote_reason"] = quote.get("reason")
             except Exception:
-                logger.exception("Falha na pesquisa experimental; estratégia principal preservada.")
+                logger.warning(operational_error("RESEARCH_EXPERIMENT_UNAVAILABLE"))
                 research_details["experimental_error"] = "Falha na pesquisa paralela."
         if _STREAM is not None:
             research_details["stream"] = _STREAM.snapshot()
@@ -492,8 +493,8 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                 logger.warning("Laboratório indisponível; sinais oficiais preservados.")
         return outcome
     except Exception as exc:
-        logger.warning("%s: monitoramento indisponível: %s", asset_key, exc)
-        outcome = {"asset": asset_key, "status": "error", "signal": "AGUARDAR", "reason": str(exc), "details": {}}
+        logger.warning("%s: %s", asset_key, operational_error("MARKET_DATA_UNAVAILABLE"))
+        outcome = {"asset": asset_key, "status": "error", "signal": "AGUARDAR", "reason": operational_error("MARKET_DATA_UNAVAILABLE"), "details": {}}
         _update_candidate_streak(asset_key, "AGUARDAR")
         _persist_state("twelvedata", outcome)
         return outcome
@@ -520,8 +521,8 @@ def scan_yahoo_asset(asset: str) -> Dict[str, object]:
         _persist_state("yahoo", outcome, data_1m)
         return outcome
     except Exception as exc:
-        logger.warning("%s: monitoramento indisponível: %s", asset, exc)
-        outcome = {"asset": asset, "status": "error", "signal": "AGUARDAR", "evaluated": 0, "reason": str(exc), "details": {}}
+        logger.warning("%s: %s", asset, operational_error("MARKET_DATA_UNAVAILABLE"))
+        outcome = {"asset": asset, "status": "error", "signal": "AGUARDAR", "evaluated": 0, "reason": operational_error("MARKET_DATA_UNAVAILABLE"), "details": {}}
         _update_candidate_streak(asset, "AGUARDAR")
         _persist_state("yahoo", outcome)
         return outcome
@@ -681,7 +682,7 @@ def main():
                 )
                 logger.info("Próximo ciclo em aproximadamente %ss; confirmação pendente=%s.", next_interval, pending)
         except Exception:
-            logger.exception("Falha não tratada no ciclo do monitor.")
+            logger.warning(operational_error("MONITOR_CYCLE_UNAVAILABLE"))
         LAST_SCHEDULED_INTERVAL_SECONDS = next_interval
         elapsed = time.monotonic() - started
         wait_seconds = max(1, next_interval - int(elapsed))
