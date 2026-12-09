@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 import requests
 from reliability import validate_ohlc
+from security_controls import https_origin
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
@@ -36,7 +37,7 @@ class TwelveDataFeed:
         self.api_key = api_key or os.getenv("TWELVE_DATA_API_KEY")
         if not self.api_key:
             raise TwelveDataError("Configure TWELVE_DATA_API_KEY no ambiente.")
-        self.base_url = base_url.rstrip("/")
+        self.base_url = https_origin(base_url, allowed_hosts={"api.twelvedata.com"})
         self.timeout = timeout
 
         if session is None:
@@ -68,31 +69,30 @@ class TwelveDataFeed:
                 f"{self.base_url}/{endpoint.lstrip('/')}",
                 params=params,
                 timeout=self.timeout,
+                allow_redirects=False,
+                verify=True,
             )
         except requests.RequestException as exc:
             raise TwelveDataError(
                 f"Falha de conexão com Twelve Data: {type(exc).__name__}."
             ) from exc
 
+        if 300 <= response.status_code < 400:
+            raise TwelveDataError("SECURITY_REDIRECT_BLOCKED")
         try:
             payload = response.json()
         except ValueError as exc:
             raise TwelveDataError("Resposta JSON inválida da Twelve Data.") from exc
 
         if response.status_code >= 400:
-            message = payload.get("message", "requisição recusada") if isinstance(payload, dict) else "requisição recusada"
-            code = payload.get("code", response.status_code) if isinstance(payload, dict) else response.status_code
-            raise TwelveDataError(
-                f"Twelve Data HTTP {response.status_code} (código {code}): {str(message).replace(self.api_key, '[oculto]')}"
-            )
+            raise TwelveDataError(f"Twelve Data HTTP {response.status_code}.")
 
         if not isinstance(payload, dict):
             raise TwelveDataError("Formato inesperado retornado pela Twelve Data.")
 
         if payload.get("status") == "error":
-            message = str(payload.get("message") or "erro informado pelo provedor")
-            code = payload.get("code", "desconhecido")
-            raise TwelveDataError(f"Twelve Data código {code}: {message.replace(self.api_key, '[oculto]')}")
+            # Never expose server-controlled error text in logs or public state.
+            raise TwelveDataError("Twelve Data: erro informado pelo provedor.")
 
         return payload
 
