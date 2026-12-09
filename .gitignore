@@ -9,3 +9,20 @@ __pycache__/
 *.pyc
 
 *.fernet
+
+# Local recovery keys, credential files and database exports (not a history scrub)
+*.pem
+*.key
+*.p12
+*.pfx
+*.asc
+*.gpg
+*.pgpass
+.pgpass
+pgpass.conf
+*.dump
+*.backup
+.venv/
+venv/
+backups/
+backup_exports/
