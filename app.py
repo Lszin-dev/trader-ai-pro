@@ -178,6 +178,19 @@ def monitor(advanced):
         st.info("Novas observações Digital e Forex pausadas. "+session.get("reason","Agenda não confirmada ou janela insuficiente."))
     elif market is not True:
         st.warning("Horário de mercado não confirmado neste ciclo.")
+    if healthy and row.get("provider")=="twelvedata":
+        calendars=wd.get("calendar_health")
+        if isinstance(calendars,dict):
+            for key,label in (("digital","Digital"),("forex","Forex")):
+                item=calendars.get(key)
+                if not isinstance(item,dict):
+                    continue
+                if item.get("renewal_due") is True:
+                    st.warning(f"Agenda {label}: renovar ou confirmar horários. Validade até {stamp(item.get('valid_until'))} BRT; última janela termina {stamp(item.get('last_window_end'))} BRT. A agenda não confirma abertura ao vivo.")
+                elif item.get("state")=="valid":
+                    st.caption(f"Agenda {label} válida até {stamp(item.get('valid_until'))} BRT.")
+        else:
+            st.caption("Validade das agendas ainda não informada pelo motor.")
     candidate=row.get("sinal_candidato")
     quote=d.get("provider_revalidation") or {}
     confirmations=d.get("candidate_confirmations",0)
