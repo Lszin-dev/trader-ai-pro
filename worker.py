@@ -130,6 +130,8 @@ def _persist_state(provider: str, result: Dict[str, object], data_1m=None) -> No
         if str(result.get("asset"))=="_WORKER" and provider=="twelvedata":
             from learning_lab import REPORT
             details["learning_lab"]=REPORT
+            from calendar_health import calendar_health
+            details["calendar_health"]=calendar_health()
         if provider=="twelvedata":
             details["digital_session"]=digital_status()
             details["forex_session"]=forex_session_status()
