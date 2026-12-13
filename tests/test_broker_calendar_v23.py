@@ -1,7 +1,7 @@
 import unittest
 from iq_digital_sessions import (load_schedule,load_forex_schedule,can_schedule,
     can_schedule_forex,forex_session_status,daily_close_due)
-from sessions_config import SCHEDULE,FOREX_SCHEDULE
+from session_fixture_dec04 import SCHEDULE,FOREX_SCHEDULE
 from datetime import datetime
 
 class BrokerCalendarTests(unittest.TestCase):
