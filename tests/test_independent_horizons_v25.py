@@ -1,9 +1,17 @@
 import unittest
+from unittest.mock import patch
+from iq_digital_sessions import load_schedule
+from session_fixture_dec04 import SCHEDULE
 import pandas as pd
 from expiry_lab import independent_rows
 
 class IndependentHorizonTests(unittest.TestCase):
     def setUp(self):
+        cal=load_schedule(SCHEDULE)
+        self.assertIsNotNone(cal)
+        guard=patch("iq_digital_sessions.load_schedule",return_value=cal)
+        guard.start()
+        self.addCleanup(guard.stop)
         self.now=pd.Timestamp("2026-12-07T15:00:05Z")
         self.frame=pd.DataFrame({"close":[1.1]*40},index=pd.date_range(end="2026-12-07T14:59:00Z",periods=40,freq="min"))
         self.quote={"valid":True,"provider":"twelvedata","transport":"websocket","cached":False,"price":1.10001,"quote_timestamp":"2026-12-07T15:00:02Z"}
