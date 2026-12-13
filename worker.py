@@ -21,6 +21,7 @@ from indicators import calculate_indicators
 from market_guard import forex_market_status
 from iq_digital_sessions import market_status as digital_status, can_schedule, forex_session_status, can_schedule_forex
 from telegram_market import poll_market_notices
+from calendar_admin_notices import poll_calendar_admin
 from forex_paper import STATE as FOREX_STATE, settle_and_notify as settle_forex, observe_forex
 from monitor_state import salvar_estado_monitoramento
 from strategy import analyze_market
@@ -655,6 +656,7 @@ def main():
         _reset_session_confirmations()
         if ACTIVE_PROVIDER == "twelvedata":
             poll_market_notices()
+            poll_calendar_admin()
         expiry = expire_prealerts(force=ACTIVE_PROVIDER=="twelvedata" and not can_schedule())
         if expiry not in ("no_expired","disabled_or_unconfigured"):
             logger.info("Telegram encerramento: %s", expiry)
@@ -700,6 +702,7 @@ def main():
             _reset_session_confirmations()
             if ACTIVE_PROVIDER == "twelvedata":
                 poll_market_notices()
+                poll_calendar_admin()
             expiry = expire_prealerts(force=ACTIVE_PROVIDER=="twelvedata" and not can_schedule())
             if expiry not in ("no_expired","disabled_or_unconfigured"):
                 logger.info("Telegram encerramento: %s", expiry)
