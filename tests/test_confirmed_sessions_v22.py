@@ -1,10 +1,15 @@
 import unittest
 from iq_digital_sessions import load_schedule, market_status, can_schedule, forex_session_status, can_schedule_forex, due_events
-from sessions_config import SCHEDULE
+from session_fixture_dec04 import SCHEDULE, FOREX_SCHEDULE
+from iq_digital_sessions import load_forex_schedule
+from unittest.mock import patch
 
 class ConfirmedSessionTests(unittest.TestCase):
     def setUp(self):
         self.cal=load_schedule(SCHEDULE)
+        guard=patch('iq_digital_sessions.load_forex_schedule',return_value=load_forex_schedule(FOREX_SCHEDULE))
+        guard.start()
+        self.addCleanup(guard.stop)
         self.assertIsNotNone(self.cal)
     def test_friday(self):
         for fn in (can_schedule,can_schedule_forex):
