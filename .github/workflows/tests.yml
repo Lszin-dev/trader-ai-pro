@@ -8,6 +8,7 @@ on:
       - development/result-integrity-v27-1
       - development/calendar-2026-12-13
       - development/calendar-health-v27-1
+      - development/quality-diagnostics-2026-12-15
   pull_request:
     branches:
       - main
