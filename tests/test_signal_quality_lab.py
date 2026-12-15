@@ -54,3 +54,28 @@ class QualitySafetyTests(unittest.TestCase):
         self.assertEqual(self.measure(quote={})["state"],"unavailable")
         self.assertIsNone(self.measure(quote={})["eligible"])
         self.assertFalse(self.measure()["broker_verified"])
+
+    def test_diagnostic_reasons_keep_unavailable_distinct(self):
+        cases=[
+            (dict(frame=self.frame.tail(100)),"INSUFFICIENT_M1_HISTORY"),
+            (dict(frame=self.frame.iloc[:-1]),"M1_CLOSE_TIME_MISMATCH"),
+            (dict(quote={}),"QUOTE_MISSING_OR_INVALID"),
+            (dict(quote=dict(self.quote,cached=True)),"QUOTE_CACHED"),
+            (dict(quote=dict(self.quote,provider="other")),"QUOTE_WRONG_SOURCE"),
+            (dict(quote=dict(self.quote,quote_timestamp=(self.now+pd.Timedelta(seconds=1)).isoformat())),"QUOTE_OUTSIDE_WINDOW"),
+            (dict(quote=dict(self.quote,price=float("nan"))),"QUOTE_INVALID_PRICE"),
+            (dict(expiry=5,extension={}),"EXTENSION_DIAGNOSTIC_MISSING"),
+        ]
+        for kwargs,reason in cases:
+            with self.subTest(reason=reason):
+                result=self.measure(**kwargs)
+                self.assertEqual(result["reason"],reason)
+                self.assertEqual(result["state"],"unavailable")
+                self.assertIsNone(result["eligible"])
+                self.assertFalse(result["broker_verified"])
+
+    def test_diagnostic_does_not_change_eligibility(self):
+        self.assertEqual(self.measure()["reason"],"CHECKS_PASSED")
+        r=self.measure(quote=dict(self.quote,price=1.0999))
+        self.assertEqual(r["reason"],"CHECKS_NOT_PASSED")
+        self.assertFalse(r["eligible"])
