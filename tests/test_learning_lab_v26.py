@@ -69,3 +69,44 @@ class LearningTests(unittest.TestCase):
         m=build_report([row(self.t)],self.cutoff)["horizons"]["1"]
         self.assertIn("INSUFFICIENT_DAYS",m["blockers"])
         self.assertEqual(m["usable"],1)
+
+    def test_overlapping_windows_do_not_inflate_m5(self):
+        rows=[row(self.t+pd.Timedelta(minutes=i),expiry=5,green=i%2==0) for i in range(10)]
+        m=build_report(rows,self.cutoff)["horizons"]["5"]
+        self.assertEqual(m["usable"],2)
+        self.assertEqual(m["overlap_excluded"],8)
+        self.assertEqual(m["greens"],1)
+        self.assertEqual(sum(x["green"]+x["red"] for x in m["study"] if x["dimension"]=="direction"),2)
+
+    def test_conflicts_block_training(self):
+        rows=[row(self.t+pd.Timedelta(days=d,minutes=i*6),green=i%2==0) for d in range(8) for i in range(30)]
+        rows.append(row(self.t,green=False,profile="experimental-balanced-v1"))
+        report=build_report(rows,self.cutoff)
+        self.assertEqual(report["audit"]["conflicting_groups"],1)
+        self.assertEqual(report["horizons"]["1"]["blockers"],["INTEGRITY_REVIEW_REQUIRED"])
+        self.assertNotIn("model_accuracy",report["horizons"]["1"])
+        self.assertFalse(report["promotion_allowed"])
+
+    def test_scheduled_close_grace_and_reopening_guard(self):
+        from learning_lab import study_cutoff
+        from iq_digital_sessions import load_schedule
+        from sessions_config import SCHEDULE
+        cal=load_schedule(SCHEDULE)
+        self.assertIsNone(study_cutoff("2026-12-15T16:35:00-03:00",cal))
+        self.assertEqual(study_cutoff("2026-12-15T18:00:00-03:00",cal),pd.Timestamp("2026-12-15T19:40:00Z"))
+        self.assertIsNone(study_cutoff("2026-12-15T22:50:00-03:00",cal))
+        self.assertIsNone(study_cutoff("2026-12-15T23:00:00-03:00",cal))
+        self.assertIsNone(study_cutoff("2026-12-20T18:00:00-03:00",cal))
+
+    def test_refresh_only_once_per_day_and_never_in_open_session(self):
+        from unittest.mock import patch
+        import learning_lab as lab
+        with patch.object(lab,"_ATTEMPT_DAY",None),patch.object(lab,"REPORT",{}),patch("learning_lab.fetch_rows",return_value=[]) as fetch:
+            lab.refresh_if_due("2026-12-15T10:00:00-03:00",client=object())
+            fetch.assert_not_called()
+            a=lab.refresh_if_due("2026-12-15T18:00:00-03:00",client=object())
+            b=lab.refresh_if_due("2026-12-15T19:00:00-03:00",client=object())
+            self.assertEqual(fetch.call_count,1)
+            self.assertEqual(a,b)
+            self.assertEqual(a["market_requests"],0)
+            self.assertFalse(a["live_predictions_enabled"])
