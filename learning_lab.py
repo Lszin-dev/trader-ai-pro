@@ -261,15 +261,21 @@ def study_cutoff(now, calendar=None):
     return cutoff
 
 
-def refresh_if_due(now=None,client=None):
+def refresh_if_due(now=None,client=None,*,after_digital_close=True):
     """At most one attempt per BRT day/process in a dated Digital closure."""
 
     global _ATTEMPT_DAY,REPORT
     current=stamp(datetime.now(timezone.utc) if now is None else now)
-    cutoff=study_cutoff(current)
-    if cutoff is None:
-        return REPORT
     day=current.tz_convert(TZ).date()
+    if after_digital_close:
+        cutoff=study_cutoff(current)
+        if cutoff is None:
+            return REPORT
+    else:
+        from iq_digital_sessions import market_status, forex_session_status
+        if any(s['state']!='scheduled_closed' for s in (market_status(current.to_pydatetime()),forex_session_status(current.to_pydatetime()))):
+            return REPORT
+        cutoff=pd.Timestamp(day,tz=TZ).tz_convert('UTC')
     if _ATTEMPT_DAY==day:
         return REPORT
     _ATTEMPT_DAY=day
