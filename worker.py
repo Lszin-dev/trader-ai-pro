@@ -679,9 +679,11 @@ def main():
                 # Bounded retrospective research after the Digital session.
                 # Run after observation; no provider requests or strategy feedback.
                 # Explicit opt-in until resource use is verified on the host.
-                if not totals["errors"] and os.getenv("LEARNING_AFTER_DIGITAL_CLOSE","false").lower()=="true":
+                study_after_digital=os.getenv("LEARNING_AFTER_DIGITAL_CLOSE","false").lower()=="true"
+                if not totals["errors"] and (study_after_digital or (
+                        not digital_status()["open"] and not forex_session_status()["open"])):
                     from learning_lab import refresh_if_due
-                    refresh_if_due()
+                    refresh_if_due(after_digital_close=study_after_digital)
             if (ACTIVE_PROVIDER == "twelvedata" and ADAPTIVE_SCAN_ENABLED
                     and not totals["errors"] and forex_market_status()["open"]):
                 pending = any(0 < int(state["count"]) < MIN_CANDIDATE_CONFIRMATIONS
