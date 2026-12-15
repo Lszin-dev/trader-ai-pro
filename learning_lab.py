@@ -7,7 +7,7 @@ import math
 import numpy as np
 import pandas as pd
 
-VERSION="learning-logistic-v2"
+VERSION="learning-logistic-v3-study"
 TZ=ZoneInfo("America/Sao_Paulo")
 PROFILES=("technical-v2.1","experimental-balanced-v1","experimental-exploratory-v1")
 MIN_TRAIN=100
@@ -65,7 +65,7 @@ def prepare(rows,cutoff):
         directions[(entry,expiry)].add(direction)
     opposed={key for key,values in directions.items() if len(values)>1}
     data=[]
-    excluded=0
+    excluded=conflicting=0
     for (entry,expiry,direction),group in grouped.items():
         if (entry,expiry) in opposed:
             excluded+=1
@@ -73,6 +73,7 @@ def prepare(rows,cutoff):
         try:
             outcomes={r["status"] for r in group}
             if len(outcomes)!=1 or not outcomes <= {"ACERTO","ERRO"}:
+                conflicting+=int(len(outcomes)>1)
                 excluded+=1
                 continue
             available=max(stamp(r["evaluated_at"]) for r in group)
@@ -81,6 +82,7 @@ def prepare(rows,cutoff):
                 excluded+=1
                 continue
             if len({(float(r["entry_price"]),float(r["final_price"])) for r in group})!=1:
+                conflicting+=1
                 excluded+=1
                 continue
             # Select earliest recorded profile; tie break deterministically.
@@ -93,10 +95,10 @@ def prepare(rows,cutoff):
             if move==0 or (move>0)!=(outcome=="ACERTO"):
                 raise ValueError("inconsistent label")
             data.append({"entry":entry,"available":available,"day":entry.tz_convert(TZ).date(),"expiry":expiry,
-                         "x":features(r),"y":int(outcome=="ACERTO")})
+                         "x":features(r),"y":int(outcome=="ACERTO"),"direction":direction})
         except (KeyError,TypeError,ValueError,OverflowError):
             excluded+=1
-    return sorted(data,key=lambda r:r["entry"]),{"raw_rows":len(rows),"unique_groups":len(grouped),"invalid_rows":invalid,"excluded_groups":excluded,"opposed_windows":len(opposed),"usable":len(data)}
+    return sorted(data,key=lambda r:r["entry"]),{"raw_rows":len(rows),"unique_groups":len(grouped),"invalid_rows":invalid,"excluded_groups":excluded,"opposed_windows":len(opposed),"conflicting_groups":conflicting,"usable":len(data)}
 
 def sigmoid(z):
     return 1/(1+np.exp(-np.clip(z,-35,35)))
@@ -128,19 +130,53 @@ def fit(train,test):
             "test_green_rate":round(float(yt.mean()),4),
             "selected_n":n,"selected_green_rate":round(float(yt[chosen].mean()),4) if n else None}
 
+def nonoverlapping(items, expiry):
+    """Fixed chronological thinning, no outcome-dependent selection."""
+    kept=[]
+    end=None
+    for r in items:
+        if end is not None and r["entry"]<end:
+            continue
+        kept.append(r)
+        end=r["entry"]+pd.Timedelta(minutes=expiry)
+    return kept
+
+
+def describe_study(items):
+    """Descriptive, not a strategy selection rule or calibrated confidence."""
+    groups=defaultdict(lambda:{"green":0,"red":0})
+    for r in items:
+        hour=r["entry"].tz_convert(TZ).hour
+        score=r["x"][-1]
+        band="95-100" if score>=95 else "90-<95" if score>=90 else "80-<90" if score>=80 else "<80"
+        trend=r["x"][4]
+        trend_band="100" if trend>=100 else "66-<100" if trend>=66 else "<66"
+        for key in (("direction",r["direction"]),("hour_brt",str(hour)),("score",band),("trend_proxy",trend_band)):
+            groups[key]["green" if r["y"] else "red"]+=1
+    return [{"dimension":k[0],"group":k[1],**v} for k,v in sorted(groups.items())]
+
+
 def build_report(rows,cutoff):
+    if not isinstance(rows,list) or len(rows)>MAX_ROWS:
+        raise ValueError("invalid bounded study batch")
     data,audit=prepare(rows,cutoff)
     result={"version":VERSION,"state":"observed","cutoff":stamp(cutoff).isoformat(),
             "broker_verified":False,"scope":"Retrospective provider-only research; no promotion",
+            "promotion_allowed":False,"live_predictions_enabled":False,"market_requests":0,
             "minimum_train":MIN_TRAIN,"minimum_test":MIN_TEST,"minimum_train_per_class":MIN_TRAIN_PER_CLASS,
             "minimum_test_per_class":MIN_TEST_PER_CLASS,"audit":audit,"horizons":{}}
     for expiry in (1,5):
-        items=[r for r in data if r["expiry"]==expiry]
+        all_items=[r for r in data if r["expiry"]==expiry]
+        items=nonoverlapping(all_items,expiry)
         days=sorted({r["day"] for r in items})
         d={"state":"insufficient_sample","usable":len(items),"days":len(days),
            "greens":sum(r["y"] for r in items),"train_n":0,"test_n":0,
-           "train_days":0,"test_days":0,"blockers":[]}
+           "train_days":0,"test_days":0,"blockers":[],
+           "overlap_excluded":len(all_items)-len(items),"study":describe_study(items)}
         result["horizons"][str(expiry)]=d
+        if audit["invalid_rows"] or audit["conflicting_groups"] or audit["opposed_windows"]:
+            d["blockers"]=["INTEGRITY_REVIEW_REQUIRED"]
+            continue
         if len(days)<2:
             d["blockers"]=["INSUFFICIENT_DAYS","INSUFFICIENT_TRAIN_ROWS","INSUFFICIENT_TEST_ROWS"]
             continue
