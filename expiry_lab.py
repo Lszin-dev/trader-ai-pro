@@ -205,6 +205,15 @@ def run_lab_cycle(asset, frame, events, diagnostics, client=None, now=None, quot
                 update["features"] = features
             except Exception:
                 pass  # Never prevent the original lab settlement.
+        # Measurement only; preserve the original settlement and existing features.
+        try:
+            from quality_audit import price_sensitivity
+            features = dict(update.get("features",row.get("features") or {}))
+            features["price_sensitivity_v1"] = price_sensitivity(
+                row,update,features.get("ws_settlement_v1"))
+            update["features"] = features
+        except Exception:
+            pass  # Diagnostics must never block baseline settlement.
         query=db.table(TABLE).update(update).eq("status","PENDENTE")
         for key in KEYS:
             query=query.eq(key,row[key])
