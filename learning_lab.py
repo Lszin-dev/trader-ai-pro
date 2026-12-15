@@ -235,10 +235,40 @@ def fetch_rows(db,cutoff):
             raise RuntimeError("incomplete pages")
     raise RuntimeError("row limit reached")
 
+def study_cutoff(now, calendar=None):
+    """One daytime Digital close per BRT day, with a fixed settlement grace.
+
+    Unknown schedules or short gaps are not eligible. This is a scheduled
+    closure, not a claim of broker availability. No market requests.
+    """
+    from iq_digital_sessions import load_schedule, market_status, next_midnight
+    current=stamp(now)
+    cal=load_schedule() if calendar is None else calendar
+    if not cal or market_status(current.to_pydatetime(),cal)["state"]!="scheduled_closed":
+        return None
+    day=current.tz_convert(TZ).date()
+    ended=[min(pd.Timestamp(b),pd.Timestamp(next_midnight(a))) for a,b in cal[2]
+           if pd.Timestamp(a).tz_convert(TZ).date()==day and
+           min(pd.Timestamp(b),pd.Timestamp(next_midnight(a)))<=current]
+    if not ended:
+        return None
+    close=max(ended)
+    cutoff=close+pd.Timedelta(minutes=10)
+    future=[pd.Timestamp(a) for a,b in cal[2] if pd.Timestamp(a)>current]
+    next_open=min(future) if future else pd.Timestamp(cal[1])
+    if current<cutoff or next_open-current<pd.Timedelta(minutes=15):
+        return None
+    return cutoff
+
+
 def refresh_if_due(now=None,client=None):
-    """At most once per local day; invoked only outside scheduled markets."""
+    """At most one attempt per BRT day/process in a dated Digital closure."""
+
     global _ATTEMPT_DAY,REPORT
     current=stamp(datetime.now(timezone.utc) if now is None else now)
+    cutoff=study_cutoff(current)
+    if cutoff is None:
+        return REPORT
     day=current.tz_convert(TZ).date()
     if _ATTEMPT_DAY==day:
         return REPORT
@@ -247,7 +277,6 @@ def refresh_if_due(now=None,client=None):
         if client is None:
             from historico import obter_cliente
             client=obter_cliente()
-        cutoff=pd.Timestamp(day,tz=TZ).tz_convert("UTC")
         REPORT=build_report(fetch_rows(client,cutoff),cutoff)
         logger.info("Learning research: %s",REPORT["state"])
     except Exception:
