@@ -20,6 +20,33 @@ def signed_pips(asset, direction, entry, final):
         return None
     return (b-a)*10000*(1 if direction=="CALL" else -1)
 
+def price_sensitivity(row, update, ws=None):
+    """Measure margin and transport differences; never change the result.
+
+    The 0.5 and 1 pip bands are descriptive, not exclusion rules.
+    REST and WebSocket prices are source proxies, not broker settlement.
+    """
+    out={"version":"price-sensitivity-v1","state":"unavailable",
+         "broker_verified":False,"result_changed":False}
+    move=signed_pips(row.get("ativo"),row.get("direction"),
+                     update.get("entry_price"),update.get("final_price"))
+    if row.get("provider")!="twelvedata" or move is None:
+        return out
+    out.update(state="observed",rest_signed_pips=str(move),
+               within_half_pip=abs(move)<=Decimal("0.5"),
+               within_one_pip=abs(move)<=Decimal("1.0"),
+               transport_comparison="unavailable")
+    if isinstance(ws,dict) and ws.get("state")=="observed":
+        a,b=_price(ws.get("ws_entry")),_price(ws.get("ws_final"))
+        if a is not None and b is not None:
+            ra,rb=_price(update["entry_price"]),_price(update["final_price"])
+            out.update(transport_comparison="observed",
+                       entry_abs_diff_pips=str(abs(a-ra)*10000),
+                       final_abs_diff_pips=str(abs(b-rb)*10000),
+                       signed_move_difference_pips=str(
+                           signed_pips(row["ativo"],row["direction"],a,b)-move))
+    return out
+
 def extension_hypothesis(metrics):
     """Exploratory threshold selected after historical review; freeze prospectively."""
     try:
