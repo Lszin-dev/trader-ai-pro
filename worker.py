@@ -676,8 +676,10 @@ def main():
                     obter_cliente().rpc("refresh_dual_dashboard_v1",{}).execute()
                 except Exception:
                     logger.warning("Resumo Dual Mode indisponível; monitoramento preservado.")
-                # Offline research only when both scheduled markets are closed.
-                if not digital_status()["open"] and not forex_session_status()["open"]:
+                # Bounded retrospective research after the Digital session.
+                # Run after observation; no provider requests or strategy feedback.
+                # Explicit opt-in until resource use is verified on the host.
+                if not totals["errors"] and os.getenv("LEARNING_AFTER_DIGITAL_CLOSE","false").lower()=="true":
                     from learning_lab import refresh_if_due
                     refresh_if_due()
             if (ACTIVE_PROVIDER == "twelvedata" and ADAPTIVE_SCAN_ENABLED
