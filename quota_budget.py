@@ -63,3 +63,17 @@ def adaptive_scan_interval(snapshot, pending_confirmation, now=None, base_interv
     if pending_confirmation and available >= ceil(seconds_left / normal) + 2:
         return 60
     return normal
+
+
+def scan_budget_projection(snapshot, now=None, usage_interval=900, heartbeat_interval=240):
+    """Read-only diagnostic: distinguish heartbeat cadence from provider read budget."""
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    reset = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    seconds = (reset-now).total_seconds()
+    remaining = max(0, int(snapshot["budget_limit"])-int(snapshot["estimated_credits"]))
+    available = max(0, remaining-ceil(seconds/max(900,int(usage_interval)))-12)
+    required = ceil(seconds/max(120,int(heartbeat_interval)))
+    return {"remaining":remaining,"available_scan_credits":available,
+            "projected_scans":required,"headroom":available-required,
+            "separate_read_pacing_needed":available<required,
+            "minimum_read_interval":ceil(seconds/available) if available else None}
