@@ -26,7 +26,7 @@ from forex_paper import STATE as FOREX_STATE, settle_and_notify as settle_forex,
 from monitor_state import salvar_estado_monitoramento
 from strategy import analyze_market
 from reliability import advance_confirmation, closed_five_minute, validate_ohlc, should_revalidate
-from quota_budget import DailyBudget, adaptive_scan_interval
+from quota_budget import DailyBudget, adaptive_scan_interval, scan_budget_projection
 from quote_timing import wait_for_fresh_quote
 from research import create_trials, record_trials, settle_pending
 from shadow_research import observe_profiles, register_profiles
@@ -620,6 +620,9 @@ def run_cycle() -> Dict[str, int]:
 
     duration = round(time.monotonic() - started, 2)
     worker_details.update({"cycle_duration_seconds": duration, "totals": totals, "credit_budget": _DAILY_BUDGET.snapshot() if ACTIVE_PROVIDER == "twelvedata" else {}})
+    if ACTIVE_PROVIDER == "twelvedata":
+        worker_details["budget_projection"] = scan_budget_projection(
+            worker_details["credit_budget"], usage_interval=USAGE_CHECK_INTERVAL_SECONDS)
     if _STREAM is not None:
         worker_details["stream"] = _STREAM.snapshot()
     logger.info("Ciclo concluído: %s (%.2fs)", totals, duration)
