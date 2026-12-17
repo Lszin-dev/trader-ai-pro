@@ -27,7 +27,7 @@ from monitor_state import salvar_estado_monitoramento
 from strategy import analyze_market
 from reliability import advance_confirmation, closed_five_minute, validate_ohlc, should_revalidate
 from quota_budget import DailyBudget, adaptive_scan_interval, scan_budget_projection
-from quote_timing import wait_for_fresh_quote
+from quote_timing import wait_for_fresh_quote, wait_for_candle_phase
 from research import create_trials, record_trials, settle_pending
 from shadow_research import observe_profiles, register_profiles
 from telegram_results import record_signal_receipt, poll_results_and_daily
@@ -59,6 +59,8 @@ _TELEGRAM_DISCOVERED = False
 STREAM_ENABLED = os.getenv("TWELVE_DATA_STREAM_ENABLED", "true").lower() == "true"
 _STREAM = None
 ADAPTIVE_SCAN_ENABLED = os.getenv("ADAPTIVE_SCAN_ENABLED", "true").lower() == "true"
+# Research-only opt-in: no changes to default production timing.
+CANDLE_PHASE_EXPERIMENT = os.getenv("CANDLE_PHASE_EXPERIMENT","false").lower()=="true"
 MIN_CANDIDATE_CONFIRMATIONS = max(2, int(os.getenv("MIN_CANDIDATE_CONFIRMATIONS", "2")))
 REVALIDATION_COOLDOWN_SECONDS = max(300, int(os.getenv("REVALIDATION_COOLDOWN_SECONDS", "600")))
 USAGE_CHECK_INTERVAL_SECONDS = max(900, int(os.getenv("USAGE_CHECK_INTERVAL_SECONDS", "900")))
@@ -316,14 +318,22 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
         pending = any(state and not state.get("revalidated") and int(state.get("count",0)) > 0
                       for state in relevant_states)
         if pending and _STREAM is not None and _STREAM.symbol == symbol.upper():
-            alignment = wait_for_fresh_quote(_STREAM,stop_requested=lambda:not RUNNING)
+            if CANDLE_PHASE_EXPERIMENT and RESEARCH_ENABLED and not digital_publication_enabled():
+                alignment = wait_for_fresh_quote(_STREAM,stop_requested=lambda:not RUNNING,earliest_second=8)
+            else:
+                alignment = wait_for_fresh_quote(_STREAM,stop_requested=lambda:not RUNNING)
             logger.info("Sincronização da confirmação: %s", alignment)
+        if not RUNNING:
+            return {"asset":asset_key,"status":"observed","signal":"AGUARDAR","reason":"Encerramento solicitado.","details":{}}
+        phase={"state":"disabled","wait_seconds":0}
+        if CANDLE_PHASE_EXPERIMENT and RESEARCH_ENABLED and not digital_publication_enabled():
+            phase=wait_for_candle_phase(8,stop_requested=lambda:not RUNNING)
         if not RUNNING:
             return {"asset":asset_key,"status":"observed","signal":"AGUARDAR","reason":"Encerramento solicitado.","details":{}}
         fetch_started = datetime.now(timezone.utc)
         data_1m = feed.get_candles(symbol=symbol, interval="1min", outputsize=250, max_age_seconds=150)
         fetch_finished = datetime.now(timezone.utc)
-        research_details = {"enabled": RESEARCH_ENABLED,"quote_alignment":alignment}
+        research_details = {"enabled": RESEARCH_ENABLED,"quote_alignment":alignment,"candle_phase":phase}
         # Measurement only: distinguish stale provider candles from cycle timing.
         # Never perform another market request or change technical decisions.
         try:

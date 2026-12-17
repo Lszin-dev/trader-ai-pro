@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime, timezone, timedelta
-from quote_timing import wait_for_fresh_quote
+from quote_timing import wait_for_fresh_quote, wait_for_candle_phase
 
 class FakeStream:
     def __init__(self, start, ticks, state="receiving"):
@@ -51,3 +51,33 @@ class QuoteTimingTests(unittest.TestCase):
         stream=FakeStream(self.start,[(self.start,self.start-timedelta(seconds=3))])
         self.assertEqual(self.wait(stream)["state"],"aligned")
         self.assertEqual(self.elapsed,0)
+
+    def test_phase_early_read_delayed_without_network(self):
+        self.start=self.start.replace(second=1,microsecond=500000)
+        result=wait_for_candle_phase(8, clock=lambda:self.start+timedelta(seconds=self.elapsed),
+                       monotonic=lambda:self.elapsed,sleep=self.advance)
+        self.assertEqual(result["state"],"delayed")
+        self.assertEqual(result["wait_seconds"],6.5)
+
+    def test_phase_late_read_never_waits_until_next_minute(self):
+        result=wait_for_candle_phase(8,clock=lambda:self.start,monotonic=lambda:self.elapsed,sleep=self.advance)
+        self.assertEqual(result["state"],"already_in_phase")
+        self.assertEqual(self.elapsed,0)
+
+    def test_phase_can_stop_and_invalid_parameter(self):
+        result=wait_for_candle_phase(8,clock=lambda:self.start,monotonic=lambda:self.elapsed,
+            sleep=self.advance,stop_requested=lambda:True)
+        self.assertEqual(result["state"],"stopped")
+        with self.assertRaises(ValueError):
+            wait_for_candle_phase(60)
+
+    def test_research_quote_alignment_respects_phase_and_freshness(self):
+        self.start=self.start.replace(second=0)
+        # At second 8 the original quote is stale, so wait for the new quote.
+        stamp=self.start+timedelta(seconds=9)
+        stream=FakeStream(self.start,[(self.start,self.start-timedelta(seconds=2)),(stamp,stamp)])
+        result=wait_for_fresh_quote(stream,earliest_second=8,
+            clock=lambda:self.start+timedelta(seconds=self.elapsed),
+            monotonic=lambda:self.elapsed,sleep=self.advance)
+        self.assertEqual(result["wait_seconds"],9)
+        self.assertEqual(result["quote_age_seconds"],0)
