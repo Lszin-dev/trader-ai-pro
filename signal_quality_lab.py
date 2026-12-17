@@ -11,6 +11,29 @@ from reliability import validate_ohlc, closed_five_minute
 VERSION = "quality-hypotheses-v1"
 
 
+def observe_fetch_freshness(frame, started_at, completed_at):
+    """Measure the candle gap at fetch boundaries; diagnostic only, no extra calls."""
+    try:
+        start, end = pd.Timestamp(started_at), pd.Timestamp(completed_at)
+        if start.tzinfo is None or end.tzinfo is None or pd.isna(start) or pd.isna(end) or end < start:
+            raise ValueError("invalid fetch timestamps")
+        idx = frame.index
+        if (not isinstance(idx, pd.DatetimeIndex) or idx.tz is None or idx.empty
+                or idx.hasnans or not idx.is_monotonic_increasing or not idx.is_unique):
+            raise ValueError("invalid candle timestamps")
+        latest = idx[-1]+pd.Timedelta(minutes=1)
+        expected_start = (start-pd.Timedelta(seconds=2)).floor("min")
+        expected_end = (end-pd.Timedelta(seconds=2)).floor("min")
+        return {"state":"observed", "broker_verified":False,
+                "fetch_duration_seconds":(end-start).total_seconds(),
+                "latest_close":latest.isoformat(),
+                "lag_at_fetch_start_seconds":(expected_start-latest).total_seconds(),
+                "lag_at_fetch_end_seconds":(expected_end-latest).total_seconds(),
+                "age_at_fetch_end_seconds":(end-latest).total_seconds()}
+    except (AttributeError, ValueError, TypeError, IndexError, OverflowError):
+        return {"state":"unavailable", "broker_verified":False}
+
+
 def study_quality(frame, direction, observed_at, quote, reversal, extension, expiry):
     result = {"version": VERSION, "state": "unavailable", "eligible": None,
               "expiry_minutes": expiry, "broker_verified": False}
@@ -27,7 +50,13 @@ def study_quality(frame, direction, observed_at, quote, reversal, extension, exp
         expected_end = (now-pd.Timedelta(seconds=2)).floor("min")
         if len(data)<150:
             return unavailable("INSUFFICIENT_M1_HISTORY")
-        if data.index[-1]+pd.Timedelta(minutes=1)!=expected_end:
+        latest_end = data.index[-1]+pd.Timedelta(minutes=1)
+        # Explain unavailable measurements without accepting an older candle.
+        result.update(expected_m1_close=expected_end.isoformat(),
+                      actual_m1_close=latest_end.isoformat(),
+                      candle_close_lag_seconds=(expected_end-latest_end).total_seconds(),
+                      candle_age_seconds=(now-latest_end).total_seconds())
+        if latest_end!=expected_end:
             return unavailable("M1_CLOSE_TIME_MISMATCH")
         # 30 full consecutive M5 bars plus the current partial interval.
         m5 = closed_five_minute(data)

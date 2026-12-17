@@ -320,8 +320,18 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
             logger.info("Sincronização da confirmação: %s", alignment)
         if not RUNNING:
             return {"asset":asset_key,"status":"observed","signal":"AGUARDAR","reason":"Encerramento solicitado.","details":{}}
+        fetch_started = datetime.now(timezone.utc)
         data_1m = feed.get_candles(symbol=symbol, interval="1min", outputsize=250, max_age_seconds=150)
+        fetch_finished = datetime.now(timezone.utc)
         research_details = {"enabled": RESEARCH_ENABLED,"quote_alignment":alignment}
+        # Measurement only: distinguish stale provider candles from cycle timing.
+        # Never perform another market request or change technical decisions.
+        try:
+            from signal_quality_lab import observe_fetch_freshness
+            research_details["candle_fetch_freshness"] = observe_fetch_freshness(
+                data_1m, fetch_started, fetch_finished)
+        except Exception:
+            research_details["candle_fetch_freshness"] = {"state":"unavailable","broker_verified":False}
         telegram_events = []
         if RESEARCH_ENABLED:
             try:

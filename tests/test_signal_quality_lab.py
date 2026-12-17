@@ -2,7 +2,7 @@
 import unittest
 import pandas as pd
 from digital_publication_guard import digital_publication_enabled,digital_publication_state
-from signal_quality_lab import study_quality
+from signal_quality_lab import study_quality, observe_fetch_freshness
 
 
 class QualitySafetyTests(unittest.TestCase):
@@ -79,3 +79,33 @@ class QualitySafetyTests(unittest.TestCase):
         r=self.measure(quote=dict(self.quote,price=1.0999))
         self.assertEqual(r["reason"],"CHECKS_NOT_PASSED")
         self.assertFalse(r["eligible"])
+
+    def test_m1_mismatch_exposes_lag_without_relaxing_guard(self):
+        result=self.measure(expiry=5,frame=self.frame.iloc[:-1])
+        self.assertEqual(result["state"],"unavailable")
+        self.assertEqual(result["reason"],"M1_CLOSE_TIME_MISMATCH")
+        self.assertIsNone(result["eligible"])
+        self.assertEqual(result["candle_close_lag_seconds"],60)
+        self.assertEqual(result["candle_age_seconds"],70)
+        self.assertEqual(result["expected_m1_close"],"2026-12-08T12:05:00+00:00")
+        self.assertEqual(result["actual_m1_close"],"2026-12-08T12:04:00+00:00")
+
+    def test_fetch_boundary_freshness_does_not_hide_older_candles(self):
+        result=observe_fetch_freshness(self.frame.iloc[:-1],
+                self.now-pd.Timedelta(seconds=3), self.now)
+        self.assertEqual(result["state"],"observed")
+        self.assertEqual(result["fetch_duration_seconds"],3)
+        self.assertEqual(result["lag_at_fetch_start_seconds"],60)
+        self.assertEqual(result["lag_at_fetch_end_seconds"],60)
+        self.assertEqual(result["age_at_fetch_end_seconds"],70)
+        self.assertFalse(result["broker_verified"])
+
+    def test_fetch_freshness_detects_boundary_crossing(self):
+        result=observe_fetch_freshness(self.frame.iloc[:-1],
+                self.now-pd.Timedelta(seconds=12), self.now)
+        self.assertEqual(result["lag_at_fetch_start_seconds"],0)
+        self.assertEqual(result["lag_at_fetch_end_seconds"],60)
+
+    def test_fetch_freshness_rejects_bad_times(self):
+        self.assertEqual(observe_fetch_freshness(self.frame,self.now,self.now-pd.Timedelta(seconds=1))["state"],"unavailable")
+        self.assertEqual(observe_fetch_freshness(self.frame,"2026-12-08 12:05",self.now)["state"],"unavailable")
