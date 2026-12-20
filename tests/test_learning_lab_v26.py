@@ -90,7 +90,7 @@ class LearningTests(unittest.TestCase):
     def test_scheduled_close_grace_and_reopening_guard(self):
         from learning_lab import study_cutoff
         from iq_digital_sessions import load_schedule
-        from sessions_config import SCHEDULE
+        from session_fixture_dec13 import SCHEDULE
         cal=load_schedule(SCHEDULE)
         self.assertIsNone(study_cutoff("2026-12-15T16:35:00-03:00",cal))
         self.assertEqual(study_cutoff("2026-12-15T18:00:00-03:00",cal),pd.Timestamp("2026-12-15T19:40:00Z"))
@@ -101,6 +101,11 @@ class LearningTests(unittest.TestCase):
     def test_refresh_only_once_per_day_and_never_in_open_session(self):
         from unittest.mock import patch
         import learning_lab as lab
+        from session_fixture_dec13 import SCHEDULE
+        from iq_digital_sessions import load_schedule
+        guard=patch("iq_digital_sessions.load_schedule",return_value=load_schedule(SCHEDULE))
+        guard.start()
+        self.addCleanup(guard.stop)
         with patch.object(lab,"_ATTEMPT_DAY",None),patch.object(lab,"REPORT",{}),patch("learning_lab.fetch_rows",return_value=[]) as fetch:
             lab.refresh_if_due("2026-12-15T10:00:00-03:00",client=object())
             fetch.assert_not_called()
