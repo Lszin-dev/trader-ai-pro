@@ -20,6 +20,7 @@ from entry_validation import validate_entry_quote
 from indicators import calculate_indicators
 from market_guard import forex_market_status
 from iq_digital_sessions import market_status as digital_status, can_schedule, forex_session_status, can_schedule_forex
+import m1_demo
 from telegram_market import poll_market_notices
 from calendar_admin_notices import poll_calendar_admin
 from forex_paper import STATE as FOREX_STATE, settle_and_notify as settle_forex, observe_forex
@@ -54,7 +55,7 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
 LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
-WORKER_REVISION = "2026-12-08-result-integrity-v27.1"
+WORKER_REVISION = "2026-12-20-m1-demo-v27.1"
 _TELEGRAM_DISCOVERED = False
 STREAM_ENABLED = os.getenv("TWELVE_DATA_STREAM_ENABLED", "true").lower() == "true"
 _STREAM = None
@@ -138,6 +139,8 @@ def _persist_state(provider: str, result: Dict[str, object], data_1m=None) -> No
             details["forex_session"]=forex_session_status()
             details["forex_signals_allowed"]=bool(can_schedule_forex() and result.get("status")=="observed" and not details.get("quota_guard") and data_1m is not None and not data_1m.empty)
             details["digital_publication"]=digital_publication_state()
+            details["m1_demo"]={"armed":m1_demo.armed(), "open":m1_demo.active(m1_demo.utc()) and can_schedule(),
+                                "until":m1_demo.STOP.isoformat(), "mode":"M1_ONLY", "broker_verified":False}
             details["new_signals_allowed"]=bool(digital_publication_enabled() and can_schedule() and result.get("status")=="observed" and not details.get("quota_guard") and details.get("market_open") is not False)
         if data_1m is not None and not data_1m.empty:
             latest_data = data_1m.index[-1] + pd.Timedelta(minutes=1)
@@ -455,15 +458,16 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
         telegram_events = [event for event in telegram_events if can_schedule(entry=event["entry_at"])]
         publication = digital_publication_state()
         research_details["digital_publication"] = publication
-        if not publication["publication_enabled"]:
+        demo_window=m1_demo.START <= m1_demo.utc() < m1_demo.STOP
+        if demo_window or not publication["publication_enabled"]:
             outcome["signal"] = "AGUARDAR"
-            outcome["reason"] += " Pesquisa Digital ativa; novos alertas suspensos durante validação."
-        if telegram_events and publication["publication_enabled"]:
+            outcome["reason"] += (" Piloto M1 demo separado." if demo_window and m1_demo.armed() else " Pesquisa Digital ativa; novos alertas suspensos durante validação.")
+        if not demo_window and telegram_events and publication["publication_enabled"]:
             delivery = notify_group_events(telegram_events, receipt=record_signal_receipt)
             logger.info("Telegram: %s; observações novas=%s.", delivery, len(telegram_events))
         # Preview is independent, after confirmed notifications and persistence.
         # No additional market requests or changes to research criteria.
-        if RESEARCH_ENABLED and publication["publication_enabled"]:
+        if not demo_window and RESEARCH_ENABLED and publication["publication_enabled"]:
             candidates = dict(research_details.get("experimental_profiles") or {})
             candidates["conservador"] = {"candidate": outcome["signal"], "confirmations": streak}
             note_prealert_status(asset_key, candidates, MIN_CANDIDATE_CONFIRMATIONS,
@@ -494,10 +498,17 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
             try:
                 from expiry_lab import run_lab_cycle
                 lab_quote = _STREAM.current() if _STREAM is not None and _STREAM.symbol == symbol.upper() else None
+                independent_inserts=[]
                 lab = run_lab_cycle(asset_key,data_1m,telegram_events,
-                                    outcome["details"].get("direction_diagnostics") or {},quote=lab_quote,
+                                    outcome["details"].get("direction_diagnostics") or {},quote=lab_quote, independent_inserts=independent_inserts,
                                     samples=_STREAM.audit_samples() if _STREAM is not None and _STREAM.symbol == symbol.upper() else ())
                 logger.info("Laboratório M1/M5: %s",lab)
+                if demo_window and RUNNING and not lab.get("independent_failed"):
+                    try:
+                        delivery=m1_demo.publish(telegram_events, independent_inserts)
+                        logger.info("M1 demo: %s",delivery)
+                    except Exception:
+                        logger.warning("M1 demo indisponível; sem reenvio.")
             except Exception:
                 logger.warning("Laboratório indisponível; sinais oficiais preservados.")
         return outcome
@@ -671,6 +682,10 @@ def main():
             totals = run_cycle()
             if RESEARCH_ENABLED and ACTIVE_PROVIDER == "twelvedata":
                 poll_results_and_daily()
+                try:
+                    m1_demo.poll()
+                except Exception:
+                    logger.warning("Resultados M1 demo temporariamente indisponíveis.")
                 try:
                     from historico import obter_cliente
                     obter_cliente().rpc("refresh_dual_dashboard_v1",{}).execute()

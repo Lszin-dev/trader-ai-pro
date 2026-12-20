@@ -150,7 +150,7 @@ def independent_rows(asset, frame, diagnostics, quote, now, states):
         rows.append(row)
     return rows
 
-def record_independent(db,asset,frame,diagnostics,quote,now=None):
+def record_independent(db,asset,frame,diagnostics,quote,now=None,independent_inserts=None):
     current=pd.Timestamp(datetime.now(timezone.utc) if now is None else now)
     rows=independent_rows(asset,frame,diagnostics,quote,current,INDEPENDENT_STATE)
     if not rows:
@@ -166,12 +166,16 @@ def record_independent(db,asset,frame,diagnostics,quote,now=None):
         expiry=row["expiration_minutes"]
         if expiry in INDEPENDENT_STATE:
             INDEPENDENT_STATE[expiry]["revalidated"]=True
+    if independent_inserts is not None:
+        independent_inserts.extend(r for r in inserted if r["expiration_minutes"]==1)
     return len(inserted)
 
-def run_lab_cycle(asset, frame, events, diagnostics, client=None, now=None, quote=None, samples=()):
+def run_lab_cycle(asset, frame, events, diagnostics, client=None, now=None, quote=None, samples=(), independent_inserts=None):
     """Run after official notifications. Evaluate both accepted and rejected."""
-    from historico import obter_cliente
-    db = client if client is not None else obter_cliente()
+    db = client
+    if db is None:
+        from historico import obter_cliente
+        db=obter_cliente()
     current = pd.Timestamp(datetime.now(timezone.utc) if now is None else now)
     rows = make_lab_rows(asset,events,diagnostics,frame.index[-1],current)
     recorded = 0
@@ -219,10 +223,12 @@ def run_lab_cycle(asset, frame, events, diagnostics, client=None, now=None, quot
             query=query.eq(key,row[key])
         settled += len(query.execute().data or [])
     independent=0
+    failed=False
     try:
-        independent=record_independent(db,asset,frame,diagnostics,quote,now)
+        independent=record_independent(db,asset,frame,diagnostics,quote,now,independent_inserts)
     except Exception:
+        failed=True
         import logging
         logging.getLogger(__name__).warning("Laboratório independente indisponível.")
-    return {"recorded":recorded,"independent_recorded":independent,"settled":settled,"eligible":sum(r["eligible"] for r in rows),
+    return {"recorded":recorded,"independent_failed":failed,"independent_recorded":independent,"settled":settled,"eligible":sum(r["eligible"] for r in rows),
             "baseline_skipped":bool(events and not rows)}
