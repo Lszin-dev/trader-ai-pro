@@ -2,7 +2,7 @@
 import unittest
 from iq_digital_sessions import (load_schedule,load_forex_schedule,market_status,
     can_schedule,can_schedule_forex,forex_session_status,due_events)
-from sessions_config import SCHEDULE,FOREX_SCHEDULE
+from session_fixture_dec13 import SCHEDULE,FOREX_SCHEDULE
 from digital_publication_guard import digital_publication_state
 
 
@@ -48,3 +48,13 @@ class WeeklyCalendarTests(unittest.TestCase):
         self.assertFalse(market_status("2026-12-14T12:00:00-03:00",self.d)["broker_live_verified"])
         self.assertFalse(digital_publication_state({})["publication_enabled"])
         self.assertFalse(digital_publication_state({"DIGITAL_RESEARCH_ONLY":"true"})["publication_enabled"])
+
+    def test_current_config_is_valid_and_bounded(self):
+        import sessions_config as current
+        for cal in (load_schedule(current.SCHEDULE),load_forex_schedule(current.FOREX_SCHEDULE)):
+            self.assertIsNotNone(cal)
+            start,end,windows=cal
+            self.assertTrue(windows)
+            self.assertTrue(all(start<=a<b<=end for a,b in windows))
+        self.assertEqual(load_schedule(current.SCHEDULE)[:2],
+                         load_forex_schedule(current.FOREX_SCHEDULE)[:2])
