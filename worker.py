@@ -55,7 +55,7 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
 LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
-WORKER_REVISION = "2026-12-20-m1-demo-v27.1"
+WORKER_REVISION = "2026-12-21-m1-quality-hold-v27.1"
 _TELEGRAM_DISCOVERED = False
 STREAM_ENABLED = os.getenv("TWELVE_DATA_STREAM_ENABLED", "true").lower() == "true"
 _STREAM = None
@@ -140,7 +140,7 @@ def _persist_state(provider: str, result: Dict[str, object], data_1m=None) -> No
             details["forex_signals_allowed"]=bool(can_schedule_forex() and result.get("status")=="observed" and not details.get("quota_guard") and data_1m is not None and not data_1m.empty)
             details["digital_publication"]=digital_publication_state()
             details["m1_demo"]={"armed":m1_demo.armed(), "open":m1_demo.active(m1_demo.utc()) and can_schedule(),
-                                "until":m1_demo.STOP.isoformat(), "mode":"M1_ONLY", "broker_verified":False}
+                                "until":m1_demo.STOP.isoformat(), "mode":"M1_ONLY", "quality_hold":m1_demo.QUALITY_HOLD, "broker_verified":False}
             details["new_signals_allowed"]=bool(digital_publication_enabled() and can_schedule() and result.get("status")=="observed" and not details.get("quota_guard") and details.get("market_open") is not False)
         if data_1m is not None and not data_1m.empty:
             latest_data = data_1m.index[-1] + pd.Timedelta(minutes=1)

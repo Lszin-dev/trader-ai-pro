@@ -24,7 +24,16 @@ def active(now):
     return (START <= now < STOP and armed())
 
 
+# Explicit review required before any further pilot alerts. A restart,
+# a new session or an existing environment flag cannot lift this hold.
+QUALITY_HOLD = True
+
+
 def armed():
+    return not QUALITY_HOLD and configured()
+
+
+def configured():
     return (enabled() and group_configured()
             and os.getenv("M1_DEMO_ENABLED","true").strip().lower()=="true"
             and os.getenv("RESEARCH_ENABLED","false").lower()=="true"
@@ -140,7 +149,7 @@ def result_text(item,rows):
 
 def poll(now=None, db=None):
     now=now or utc()
-    if not active(now) or os.getenv("TELEGRAM_RESULTS_ENABLED","true").lower()!="true":
+    if not (START <= now < STOP and configured()) or os.getenv("TELEGRAM_RESULTS_ENABLED","true").lower()!="true":
         return
     db=db if db is not None else _client()
     start=_iso(now-timedelta(hours=12))

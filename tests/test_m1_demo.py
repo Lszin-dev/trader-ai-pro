@@ -21,6 +21,9 @@ class DemoTests(unittest.TestCase):
             TELEGRAM_ALERTS_ENABLED="true", RESEARCH_ENABLED="true"),clear=True)
         env.start()
         self.addCleanup(env.stop)
+        hold=patch.object(m,"QUALITY_HOLD",False)
+        hold.start()
+        self.addCleanup(hold.stop)
         self.db=Mock()
         self.insert=self.db.table.return_value.upsert
         self.insert.return_value.execute.return_value.data=[{"ok":True}]
@@ -28,6 +31,15 @@ class DemoTests(unittest.TestCase):
 
     def dispatch(self,events,ind,clock=None):
         return m.publish(events,ind,clock or (lambda:self.now),self.db,self.send)
+
+    def test_hold_blocks_all_origins_even_when_enabled(self):
+        with patch.object(m,"QUALITY_HOLD",True), patch.dict(os.environ,M1_DEMO_ENABLED="true"):
+            self.assertTrue(m.configured())
+            self.assertFalse(m.armed())
+            for events,lab in (([self.event],[]),([],[self.lab]),([self.event],[self.lab])):
+                self.dispatch(events,lab)
+            self.db.table.assert_not_called()
+            self.send.assert_not_called()
 
     def test_regular(self):
         self.assertEqual(self.dispatch([self.event],[]),"sent")
@@ -114,6 +126,7 @@ class DemoTests(unittest.TestCase):
         self.assertIn(m.TAG,text)
         self.assertNotIn("padrão",text)
 
+    @patch.object(m,"QUALITY_HOLD",True)
     def test_result_reply_and_no_retry(self):
         item=m.build([],[self.lab],self.now)
         item["telegram_message"]={"chat_id":"-123","message_id":33}
