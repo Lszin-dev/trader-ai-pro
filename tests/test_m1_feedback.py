@@ -81,3 +81,14 @@ class Feedback(unittest.TestCase):
             nxt=dict(self.update,update_id=9)
             self.assertEqual(f.process_batch([self.update,{"update_id":8},nxt],set(),self.db,"fake","-100"),(8,True))
             self.assertEqual(self.db.rpc.call_count,2)
+
+    def test_four_brt_shifts(self):
+        for hour in (0,6,12,18):
+            local=datetime(2026,12,22,hour,tzinfo=f.BRT)
+            utc=local.astimezone(timezone.utc)
+            self.assertEqual(f.shift_start(utc),local)
+            self.assertEqual(f.shift_start(utc-timedelta(seconds=1)),local-timedelta(hours=6))
+            self.assertEqual(f.shift_start(utc+timedelta(hours=5,minutes=59)),local)
+            with patch.dict(f.STATE,paused=["test"],shift_start=local.isoformat()):
+                self.assertEqual(f.snapshot(utc)["paused"],["test"])
+                self.assertEqual(f.snapshot(utc+timedelta(hours=6))["paused"],[])

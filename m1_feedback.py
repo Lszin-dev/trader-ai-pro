@@ -19,12 +19,33 @@ def keyboard(ref):
                                [button("⚪ EMPATE","E"),button("NÃO ENTREI","N")]]}
 
 
-def guard(db,day):
+BRT=ZoneInfo("America/Sao_Paulo")
+
+
+def shift_start(entry):
+    if entry.tzinfo is None:
+        raise ValueError("Fuso obrigatório")
+    local=entry.astimezone(BRT)
+    return local.replace(hour=(local.hour//6)*6,minute=0,second=0,microsecond=0)
+
+
+def snapshot(now):
+    state=dict(STATE)
+    start=shift_start(now)
+    if state.get("shift_start")!=start.isoformat():
+        state.update(paused=[],guard="check_on_entry",shift_start=start.isoformat(),
+                     reset_at=(start+timedelta(hours=6)).isoformat())
+    return state
+
+
+def guard(db,entry):
     try:
-        data=db.rpc("m1_demo_locks_v1",{"p_day":day.isoformat()}).execute().data
+        start=shift_start(entry)
+        data=db.rpc("m1_demo_shift_locks_v2",{"p_entry":entry.isoformat()}).execute().data
         if not isinstance(data,list) or not all(isinstance(v,str) for v in data):
             raise ValueError()
-        STATE.update(guard="ready",paused=data,day=day.isoformat())
+        STATE.update(guard="ready",paused=data,shift_start=start.isoformat(),
+                     reset_at=(start+timedelta(hours=6)).isoformat())
         return set(data)
     except Exception:
         STATE.update(guard="unavailable")
@@ -103,7 +124,7 @@ def listen(stop,running):
                     return
                 from historico import obter_cliente
                 db=obter_cliente()
-                guard(db,datetime.now(ZoneInfo('America/Sao_Paulo')).date())
+                guard(db,datetime.now(timezone.utc))
             payload={"timeout":18 if STATE["listener"]=="ready" else 0,
                      "limit":100,"allowed_updates":["callback_query"]}
             if offset is not None:

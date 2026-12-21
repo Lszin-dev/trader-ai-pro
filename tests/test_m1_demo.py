@@ -275,3 +275,20 @@ class DemoTests(unittest.TestCase):
         self.assertIn("Concordância",m.result_text(item,[row]))
         ws["state"]="unavailable"
         self.assertIn("Sem comparação válida",m.result_text(item,[row]))
+
+    def test_1159_signal_for_noon_uses_afternoon(self):
+        now=self.now.replace(hour=14,minute=59)
+        entry=now.replace(second=0)+timedelta(minutes=1)
+        event=dict(self.event,event_at=now.isoformat(),entry_at=entry.isoformat())
+        with patch.object(m,"can_schedule",return_value=True):
+            self.dispatch([event],[],lambda:now)
+        self.db.rpc.assert_called_once_with("m1_demo_shift_locks_v2",{"p_entry":entry.isoformat()})
+        self.send.assert_called_once()
+
+    def test_manual_feedback_never_changes_automatic_result(self):
+        item=m.build([],[self.lab],self.now)[0]
+        rows=[dict(self.lab,status="ACERTO")]
+        with patch.dict(m.m1_feedback.STATE,listener="off"):
+            self.assertTrue(m.automatic_results())
+            for vote in ({},{"abc":{"choice":"RED"}},{"abc":{"choice":"NAO_ENTREI"}}):
+                self.assertIn("GREEN SIMULADO",m.result_text(dict(item,demo_replies=vote),rows))

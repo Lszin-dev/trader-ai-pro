@@ -177,8 +177,7 @@ def publish(events, independent, clock=utc, db=None, sender=None):
     if not items:
         return "blocked"
     db=db if db is not None else _client()
-    day=time_of(items[0]["entry"]).astimezone(BRT).date()
-    locked=m1_feedback.guard(db,day)
+    locked=m1_feedback.guard(db,time_of(items[0]["entry"]))
     if locked is None:
         return "guard_unavailable"
     results=[]
@@ -216,7 +215,8 @@ def _publish_one(item,db,clock,sender):
             return sender(text,capture=capture)
         if m1_feedback.STATE["listener"]=="ready":
             text=text.split("Responda aqui")[0]+(
-                "Após vencer, registre a demo abaixo. Novo toque corrige sua resposta por 24 h a partir da entrada.")
+                ("Resultado simulado automático. " if automatic_results() else "")
+                +"Após vencer, feedback da demo opcional. Corrija em até 24 h da entrada.")
             return send_text(text,capture=capture,keyboard=m1_feedback.keyboard(item["reference"]))
         return send_text(text,capture=capture)
     result=_send_once(db,key,"market",message(item),deliver,payload=item)
@@ -252,9 +252,13 @@ def result_text(item,rows):
             f"Twelve Data • velas • {outcome}\n{transport}IQ Option não verificada. Confira na demo.")
 
 
+def automatic_results():
+    return configured() and os.getenv("TELEGRAM_RESULTS_ENABLED","true").lower()=="true"
+
+
 def poll(now=None, db=None):
     now=now or utc()
-    if not (START <= now < STOP and configured()) or os.getenv("TELEGRAM_RESULTS_ENABLED","true").lower()!="true":
+    if not (START <= now < STOP and automatic_results()):
         return
     db=db if db is not None else _client()
     start=_iso(now-timedelta(hours=12))
