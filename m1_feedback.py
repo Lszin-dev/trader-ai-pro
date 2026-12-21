@@ -66,9 +66,33 @@ def api(token,method,body):
     return data["result"]
 
 
+def process_batch(updates,handled,db,token,chat):
+    """Process our callbacks behind older unrelated events, never ack past them."""
+    handled.intersection_update(u["update_id"] for u in updates)
+    offset=None
+    shared=False
+    for update in updates:
+        seq=update["update_id"]
+        cb=update.get("callback_query") or {}
+        if not (cb.get("data") or "").startswith("m1d:"):
+            shared=True
+            continue
+        if seq not in handled:
+            answer=handle(update,db,token,chat)
+            handled.add(seq)
+            try:
+                api(token,"answerCallbackQuery",{"callback_query_id":cb["id"],"text":answer})
+            except Exception:
+                pass  # Never retry a saved vote just because the toast expired.
+        if not shared:
+            offset=seq+1
+    return offset,shared
+
+
 def listen(stop,running):
     token=os.environ["TELEGRAM_BOT_TOKEN"].strip()
     chat=os.environ["TELEGRAM_CHAT_ID"].strip()
+    handled=set()
     offset=None
     db=None
     while running() and datetime.now(timezone.utc)<stop+timedelta(days=1):
@@ -81,23 +105,17 @@ def listen(stop,running):
                 db=obter_cliente()
                 guard(db,datetime.now(ZoneInfo('America/Sao_Paulo')).date())
             payload={"timeout":18 if STATE["listener"]=="ready" else 0,
-                     "limit":20,"allowed_updates":["callback_query"]}
+                     "limit":100,"allowed_updates":["callback_query"]}
             if offset is not None:
                 payload["offset"]=offset
             updates=api(token,"getUpdates",payload)
-            STATE["listener"]="ready"
-            for update in updates:
-                cb=update.get("callback_query") or {}
-                if not (cb.get("data") or "").startswith("m1d:"):
-                    # Do not acknowledge another consumer's queue.
-                    STATE["listener"]="foreign_pending"
-                    return
-                answer=handle(update,db,token,chat)
-                offset=update["update_id"]+1
-                try:
-                    api(token,"answerCallbackQuery",{"callback_query_id":cb["id"],"text":answer})
-                except Exception:
-                    pass  # Never retry a saved vote just because the toast expired.
+            offset,shared=process_batch(updates,handled,db,token,chat)
+            STATE["queue_shared"]=shared
+            STATE["listener"]="queue_full" if shared and len(updates)==100 else "ready"
+            if shared:
+                # Telegram returns pending events immediately. Avoid tight polling
+                # while unrelated updates age out without being acknowledged.
+                time.sleep(3 if len(updates)<100 else 30)
         except Exception:
             STATE["listener"]="retrying"
             db=None

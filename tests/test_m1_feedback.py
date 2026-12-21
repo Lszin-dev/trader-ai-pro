@@ -65,3 +65,19 @@ class Feedback(unittest.TestCase):
     def test_no_early_acceptance(self):
         self.db.rpc.return_value.execute.return_value.data="early"
         self.assertIn("Aguarde",self.handle())
+
+    def test_other_updates_not_acknowledged_or_blocking(self):
+        handled=set()
+        old={"update_id":6,"message":{}}
+        with patch.object(f,"api") as api:
+            for _ in range(2):
+                self.assertEqual(f.process_batch([old,self.update],handled,self.db,"fake","-100"),(None,True))
+            self.assertEqual(f.process_batch([self.update],handled,self.db,"fake","-100"),(8,False))
+            api.assert_called_once()
+            self.db.rpc.assert_called_once()
+
+    def test_stop_offset_at_unrelated_update(self):
+        with patch.object(f,"api"):
+            nxt=dict(self.update,update_id=9)
+            self.assertEqual(f.process_batch([self.update,{"update_id":8},nxt],set(),self.db,"fake","-100"),(8,True))
+            self.assertEqual(self.db.rpc.call_count,2)
