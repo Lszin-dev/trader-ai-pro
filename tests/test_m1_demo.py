@@ -263,3 +263,15 @@ class DemoTests(unittest.TestCase):
             ref=self.insert.call_args.args[0]["payload"]["reference"]
             self.assertEqual(send.call_args.kwargs["keyboard"],m.m1_feedback.keyboard(ref))
             self.assertIn("Após vencer",send.call_args.args[0])
+
+    def test_transport_discrepancy_keeps_primary_result(self):
+        item=m.build([],[self.lab],self.now)[0]
+        ws={"state":"observed","rest_status":"ACERTO","ws_status":"ERRO"}
+        row=dict(self.lab,status="ACERTO",features={"ws_settlement_v1":ws})
+        text=m.result_text(item,[row])
+        for part in ("DIVERGÊNCIA","WebSocket","GREEN SIMULADO","RED SIMULADO","IQ Option não verificada"):
+            self.assertIn(part,text)
+        ws["ws_status"]="ACERTO"
+        self.assertIn("Concordância",m.result_text(item,[row]))
+        ws["state"]="unavailable"
+        self.assertIn("Sem comparação válida",m.result_text(item,[row]))

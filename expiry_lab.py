@@ -209,7 +209,8 @@ def run_lab_cycle(asset, frame, events, diagnostics, client=None, now=None, quot
         update = evaluate_trial(row,frame,current)
         if update is None:
             continue
-        if "extension_guard_v1" in (row.get("features") or {}):
+        if ("extension_guard_v1" in (row.get("features") or {})
+                or row.get("strategy_version")==INDEPENDENT_VERSIONS[1]):
             try:
                 from quality_audit import ws_comparison
                 features = dict(row["features"])

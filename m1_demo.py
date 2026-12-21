@@ -149,7 +149,7 @@ def historical_badge(item,entry):
     pct=f"{100*wins/(wins+losses):.2f}".replace(".",",")
     return ("⭐ Mais probabilidade de acerto (estimativa histórica)\n"
             f"{rank}º de {len(BENCHMARK)} • Testes de 14 a 20/12 • {wins}/{wins+losses} ({pct}%)\n"
-            "A taxa histórica não prevê esta entrada.\n")
+            "Base de velas. A taxa histórica não prevê esta entrada.\n")
 
 
 def message(item):
@@ -227,6 +227,7 @@ def _publish_one(item,db,clock,sender):
 
 def result_text(item,rows):
     statuses=set()
+    transport=""
     for version,observed in item["sources"]:
         matched=[r for r in rows if r["strategy_version"]==version
                  and _iso(r["observed_at"])==observed and r["direction"]==item["direction"]
@@ -235,10 +236,20 @@ def result_text(item,rows):
         if len(matched)!=1 or matched[0]["status"] not in STATUS:
             return None
         statuses.add(matched[0]["status"])
+        if version in (LAB,TIMING) and len(item["sources"])==1:
+            features=matched[0].get("features") or {}
+            ws=features.get("ws_settlement_v1") or {}
+            other=ws.get("ws_status")
+            if (ws.get("state")=="observed" and ws.get("rest_status")==matched[0]["status"]
+                and other in ("ACERTO","ERRO","EMPATE") and matched[0]["status"] in ("ACERTO","ERRO","EMPATE")):
+                note="Concordância" if other==matched[0]["status"] else "⚠️ DIVERGÊNCIA"
+                transport=f"{note} • WebSocket Twelve Data • {STATUS[other]}\n"
+            else:
+                transport="Sem comparação válida com o WebSocket.\n"
     outcome=STATUS[next(iter(statuses))] if len(statuses)==1 else "DIVERGÊNCIA • conferir"
     return (f"TRADER AI PRO | M1 • SIMULAÇÃO\n{origin(item)}\n"
             f"EUR/USD • {item['direction']} • #{item['reference']}\n"
-            f"Twelve Data • {outcome}\nIQ Option não verificada. Confira na demo.")
+            f"Twelve Data • velas • {outcome}\n{transport}IQ Option não verificada. Confira na demo.")
 
 
 def poll(now=None, db=None):
@@ -272,7 +283,7 @@ def _settle(db,receipt,now,cache):
     for table in tables:
         lookup=(table,item["entry"])
         if lookup not in cache:
-            cache[lookup]=(db.table(table).select("strategy_version,observed_at,entry_at,target_at,direction,expiration_minutes,status")
+            cache[lookup]=(db.table(table).select("strategy_version,observed_at,entry_at,target_at,direction,expiration_minutes,status,features")
                            .eq("entry_at",item["entry"]).eq("expiration_minutes",1)
                            .eq("provider","twelvedata").eq("ativo",ASSET).limit(12).execute().data or [])
         rows.extend(cache[lookup])
