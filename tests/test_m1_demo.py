@@ -21,9 +21,6 @@ class DemoTests(unittest.TestCase):
             TELEGRAM_ALERTS_ENABLED="true", RESEARCH_ENABLED="true"),clear=True)
         env.start()
         self.addCleanup(env.stop)
-        hold=patch.object(m,"QUALITY_HOLD",False)
-        hold.start()
-        self.addCleanup(hold.stop)
         self.db=Mock()
         self.insert=self.db.table.return_value.upsert
         self.insert.return_value.execute.return_value.data=[{"ok":True}]
@@ -40,6 +37,12 @@ class DemoTests(unittest.TestCase):
                 self.dispatch(events,lab)
             self.db.table.assert_not_called()
             self.send.assert_not_called()
+
+    def test_no_replay_after_resume(self):
+        later=self.now+timedelta(minutes=5)
+        self.dispatch([self.event],[self.lab],lambda:later)
+        self.send.assert_not_called()
+        self.db.table.assert_not_called()
 
     def test_regular(self):
         self.assertEqual(self.dispatch([self.event],[]),"sent")

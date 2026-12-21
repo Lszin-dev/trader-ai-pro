@@ -24,9 +24,8 @@ def active(now):
     return (START <= now < STOP and armed())
 
 
-# Explicit review required before any further pilot alerts. A restart,
-# a new session or an existing environment flag cannot lift this hold.
-QUALITY_HOLD = True
+# Manual demo resumed by operator request on Dec 21. STOP and session checks still apply.
+QUALITY_HOLD = False
 
 
 def armed():
