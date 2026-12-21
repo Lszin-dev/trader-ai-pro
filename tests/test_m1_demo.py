@@ -22,6 +22,7 @@ class DemoTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.db=Mock()
+        self.db.rpc.return_value.execute.return_value.data=[]
         self.insert=self.db.table.return_value.upsert
         self.insert.return_value.execute.return_value.data=[{"ok":True}]
         self.send=Mock(return_value="sent")
@@ -243,3 +244,22 @@ class DemoTests(unittest.TestCase):
             self.assertEqual(m.historical_badge(item,entry),"")
         mixed=dict(item,sources=item["sources"]*2)
         self.assertEqual(m.historical_badge(mixed,self.entry),"")
+
+    def test_guard_preserves_other_models(self):
+        self.db.rpc.return_value.execute.return_value.data=[m.LAB]
+        result=self.dispatch([self.event],[self.lab])
+        self.assertEqual(result[m.LAB],"paused_three_losses")
+        self.send.assert_called_once()
+        self.assertIn("M1 Original",self.send.call_args.args[0])
+
+    def test_guard_offline_blocks_publication(self):
+        self.db.rpc.return_value.execute.side_effect=RuntimeError()
+        self.assertEqual(self.dispatch([self.event],[]),"guard_unavailable")
+        self.send.assert_not_called()
+
+    def test_buttons_only_when_ready(self):
+        with patch.dict(m.m1_feedback.STATE,listener="ready"),patch.object(m,"_pace"),patch.object(m,"send_text",return_value="sent") as send:
+            m.publish([self.event],[],lambda:self.now,self.db)
+            ref=self.insert.call_args.args[0]["payload"]["reference"]
+            self.assertEqual(send.call_args.kwargs["keyboard"],m.m1_feedback.keyboard(ref))
+            self.assertIn("Após vencer",send.call_args.args[0])

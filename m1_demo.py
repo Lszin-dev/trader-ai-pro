@@ -4,6 +4,7 @@ from hashlib import sha256
 import os
 import time
 import logging
+import m1_feedback
 from zoneinfo import ZoneInfo
 
 from iq_digital_sessions import can_schedule
@@ -176,8 +177,15 @@ def publish(events, independent, clock=utc, db=None, sender=None):
     if not items:
         return "blocked"
     db=db if db is not None else _client()
+    day=time_of(items[0]["entry"]).astimezone(BRT).date()
+    locked=m1_feedback.guard(db,day)
+    if locked is None:
+        return "guard_unavailable"
     results=[]
     for item in items:
+        if item["model"] in locked:
+            results.append("paused_three_losses")
+            continue
         try:
             results.append(_publish_one(item,db,clock,sender))
         except Exception:
@@ -204,7 +212,13 @@ def _publish_one(item,db,clock,sender):
             _pace()
         if not timely(item,clock()):
             return "expired"
-        return (sender or send_text)(text,capture=capture)
+        if sender is not None:
+            return sender(text,capture=capture)
+        if m1_feedback.STATE["listener"]=="ready":
+            text=text.split("Responda aqui")[0]+(
+                "Após vencer, registre a demo abaixo. Novo toque corrige sua resposta por 24 h a partir da entrada.")
+            return send_text(text,capture=capture,keyboard=m1_feedback.keyboard(item["reference"]))
+        return send_text(text,capture=capture)
     result=_send_once(db,key,"market",message(item),deliver,payload=item)
     if result=="sent" and capture:
         db.table(TABLE).update({"payload":dict(item,telegram_message=capture)}).eq("delivery_key",key).execute()

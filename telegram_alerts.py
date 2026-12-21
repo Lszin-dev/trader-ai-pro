@@ -50,7 +50,7 @@ def format_telegram_html(message):
     return "\n".join(output)
 
 
-def send_text(message, session=None, *, capture=None, reply_to=None):
+def send_text(message, session=None, *, capture=None, reply_to=None, keyboard=None):
     token=os.getenv("TELEGRAM_BOT_TOKEN","").strip()
     chat=os.getenv("TELEGRAM_CHAT_ID","").strip()
     if not token or not re.fullmatch(r"-?[1-9][0-9]*",chat):
@@ -60,6 +60,8 @@ def send_text(message, session=None, *, capture=None, reply_to=None):
         capture.clear()
     try:
         payload={"chat_id":chat,"text":format_telegram_html(message),"parse_mode":"HTML","protect_content":True,"disable_notification":False,"link_preview_options":{"is_disabled":True}}
+        if keyboard is not None:
+            payload["reply_markup"]=keyboard
         if reply_to is not None:
             if str(reply_to.get("chat_id")) != chat:
                 return "wrong_group"
