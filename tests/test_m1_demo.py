@@ -221,3 +221,25 @@ class DemoTests(unittest.TestCase):
                 call.args[4](call.args[3])
                 self.assertEqual(send.call_args.kwargs["reply_to"]["message_id"],idx+1)
                 self.assertIn(("GREEN","RED")[idx],call.args[3])
+
+    def test_benchmark_badges_only_on_top_two(self):
+        items=m.build([dict(self.event,profile=p) for p in m.VERSIONS],
+                      [self.lab,self.timing()],self.now)
+        expected={m.LAB:("1º","22/31 (70,97%)"),m.TIMING:("2º","50/83 (60,24%)")}
+        self.assertEqual(len(items),5)
+        for item in items:
+            text=m.message(item)
+            version=item["model"]
+            self.assertIn(item["reference"],text)
+            self.assertEqual("Mais probabilidade de acerto" in text,version in expected)
+            if version in expected:
+                rank,rate=expected[version]
+                for part in (rank,rate,"14 a 20/12","não prevê esta entrada",m.TAG,"CONTA DEMO"):
+                    self.assertIn(part,text)
+
+    def test_no_stale_or_ambiguous_badge(self):
+        item=m.build([],[self.lab],self.now)[0]
+        for entry in (m.BADGE_START-timedelta(minutes=1),m.BADGE_END):
+            self.assertEqual(m.historical_badge(item,entry),"")
+        mixed=dict(item,sources=item["sources"]*2)
+        self.assertEqual(m.historical_badge(mixed,self.entry),"")

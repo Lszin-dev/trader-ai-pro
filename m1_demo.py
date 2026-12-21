@@ -122,6 +122,35 @@ def origin(item):
     return " + ".join(label for v,label in NAMES.items() if v in sources)
 
 
+# Frozen pilot benchmark. Eligible EUR/USD M1 rows, Twelve Data, BRT 14-20 Dec.
+# Per-model decisions only. Never consulted for signal generation or approval.
+BENCHMARK = {
+    "experimental-exploratory-v1": (68, 49),
+    "lab-m1-timing-v1": (50, 33),
+    "experimental-balanced-v1": (38, 29),
+    "technical-v2.1": (29, 30),
+    "lab-independent-m1-v1": (22, 9),
+}
+BADGE_START = datetime(2026,12,21,tzinfo=BRT)
+BADGE_END = datetime(2026,12,27,tzinfo=BRT)
+
+
+def historical_badge(item,entry):
+    model=item.get("model")
+    if not BADGE_START <= entry < BADGE_END or model not in BENCHMARK:
+        return ""
+    if [v for v,_ in item.get("sources",[])] != [model]:
+        return ""
+    wins,losses=BENCHMARK[model]
+    rank=1+sum(g*losses>wins*r for g,r in BENCHMARK.values())
+    if rank>2:
+        return ""
+    pct=f"{100*wins/(wins+losses):.2f}".replace(".",",")
+    return ("⭐ Mais probabilidade de acerto (estimativa histórica)\n"
+            f"{rank}º de {len(BENCHMARK)} • Testes de 14 a 20/12 • {wins}/{wins+losses} ({pct}%)\n"
+            "A taxa histórica não prevê esta entrada.\n")
+
+
 def message(item):
     entry=time_of(item["entry"]).astimezone(BRT)
     end=entry+timedelta(minutes=1)
@@ -133,6 +162,7 @@ def message(item):
     return (f"TRADER AI PRO | M1 • CONTA DEMO\n{label}\n"
             f"EUR/USD Digital • {item['direction']} • 1 min\n"
             f"Entrada {entry:%d/%m %H:%M:%S} BRT • vencimento {end:%H:%M:%S}\n"
+            f"{historical_badge(item,entry)}"
             f"#{item['reference']} • Twelve Data • IQ não verificada\n"
             "Se o horário passou, descarte. Use apenas a conta demo.\n"
             "Responda aqui com o resultado na IQ em demo: GREEN, RED, EMPATE ou NÃO ENTREI.")
