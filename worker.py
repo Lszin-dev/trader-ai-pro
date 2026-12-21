@@ -55,7 +55,7 @@ if ACTIVE_PROVIDER == "twelvedata" and not HAS_TWELVE_DATA:
 DEFAULT_INTERVAL = "120" if ACTIVE_PROVIDER == "twelvedata" else ("65" if ACTIVE_PROVIDER == "otcharts" else "60")
 SCAN_INTERVAL_SECONDS = max(120 if ACTIVE_PROVIDER == "twelvedata" else 60, int(os.getenv("SCAN_INTERVAL_SECONDS", DEFAULT_INTERVAL)))
 LAST_SCHEDULED_INTERVAL_SECONDS = SCAN_INTERVAL_SECONDS
-WORKER_REVISION = "2026-12-21-m1-manual-demo-v27.1"
+WORKER_REVISION = "2026-12-21-m1-by-model-v27.1"
 _TELEGRAM_DISCOVERED = False
 STREAM_ENABLED = os.getenv("TWELVE_DATA_STREAM_ENABLED", "true").lower() == "true"
 _STREAM = None
@@ -140,7 +140,7 @@ def _persist_state(provider: str, result: Dict[str, object], data_1m=None) -> No
             details["forex_signals_allowed"]=bool(can_schedule_forex() and result.get("status")=="observed" and not details.get("quota_guard") and data_1m is not None and not data_1m.empty)
             details["digital_publication"]=digital_publication_state()
             details["m1_demo"]={"armed":m1_demo.armed(), "open":m1_demo.active(m1_demo.utc()) and can_schedule(),
-                                "until":m1_demo.STOP.isoformat(), "mode":"M1_ONLY", "quality_hold":m1_demo.QUALITY_HOLD, "broker_verified":False}
+                                "until":m1_demo.STOP.isoformat(), "mode":"M1_ONLY", "separate_models":True, "quality_hold":m1_demo.QUALITY_HOLD, "broker_verified":False}
             details["new_signals_allowed"]=bool(digital_publication_enabled() and can_schedule() and result.get("status")=="observed" and not details.get("quota_guard") and details.get("market_open") is not False)
         if data_1m is not None and not data_1m.empty:
             latest_data = data_1m.index[-1] + pd.Timedelta(minutes=1)
@@ -495,22 +495,24 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
         _persist_state("twelvedata", outcome, data_1m)
         # Isolated experiment, after all official messages; never feeds back into strategy.
         if RESEARCH_ENABLED and os.getenv("LAB_HORIZONS_ENABLED","true").lower()=="true":
+            independent_inserts=[]
             try:
                 from expiry_lab import run_lab_cycle
                 lab_quote = _STREAM.current() if _STREAM is not None and _STREAM.symbol == symbol.upper() else None
-                independent_inserts=[]
                 lab = run_lab_cycle(asset_key,data_1m,telegram_events,
                                     outcome["details"].get("direction_diagnostics") or {},quote=lab_quote, independent_inserts=independent_inserts,
                                     samples=_STREAM.audit_samples() if _STREAM is not None and _STREAM.symbol == symbol.upper() else ())
                 logger.info("Laboratório M1/M5: %s",lab)
-                if demo_window and RUNNING and not lab.get("independent_failed"):
-                    try:
-                        delivery=m1_demo.publish(telegram_events, independent_inserts)
-                        logger.info("M1 demo: %s",delivery)
-                    except Exception:
-                        logger.warning("M1 demo indisponível; sem reenvio.")
+                if lab.get("independent_failed"):
+                    logger.warning("Horizonte indisponível. Outros modelos preservados.")
             except Exception:
-                logger.warning("Laboratório indisponível; sinais oficiais preservados.")
+                logger.warning("Laboratório indisponível. Só serão usados registros confirmados.")
+            if demo_window and RUNNING:
+                try:
+                    delivery=m1_demo.publish(telegram_events, independent_inserts)
+                    logger.info("M1 demo por modelo: %s",delivery)
+                except Exception:
+                    logger.warning("M1 demo indisponível; sem reenvio.")
         return outcome
     except Exception as exc:
         logger.warning("%s: monitoramento indisponível: %s", asset_key, exc)

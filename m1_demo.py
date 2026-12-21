@@ -2,6 +2,8 @@
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import os
+import time
+import logging
 from zoneinfo import ZoneInfo
 
 from iq_digital_sessions import can_schedule
@@ -43,36 +45,69 @@ def time_of(value):
     return datetime.fromisoformat(_iso(value))
 
 
+TIMING = "lab-m1-timing-v1"
+NAMES = {
+    VERSIONS["conservador"]: "Sinal M1 Original",
+    TIMING: "Sinal M1 Timing",
+    LAB: "Sinal M1 Horizonte Independente",
+    VERSIONS["equilibrado"]: "Sinal M1 Equilibrado",
+    VERSIONS["exploratorio"]: "Sinal M1 Exploratório",
+}
+logger = logging.getLogger(__name__)
+
+
 def build(events, independent, now):
-    """Only confirmed baseline inserts and newly persisted independent M1."""
+    """One delivery per model and minute. Only intra-model ambiguity vetoes."""
     entry = now.replace(second=0,microsecond=0)+timedelta(minutes=1)
-    sources = set()
-    sides = set()
+    candidates = {version:set() for version in NAMES}
     for event in events:
-        if event.get("asset")!=ASSET or event.get("profile") not in VERSIONS:
+        try:
+            if event["asset"]==ASSET and time_of(event["entry_at"])==entry:
+                version = VERSIONS[event["profile"]]
+                candidates[version].add((event["direction"],_iso(event["event_at"])))
+        except (KeyError,TypeError,ValueError,AttributeError):
             continue
-        if time_of(event["entry_at"]) != entry:
-            continue
-        sides.add(event["direction"])
-        sources.add((VERSIONS[event["profile"]],_iso(event["event_at"])))
     for row in independent:
-        if (row.get("strategy_version")!=LAB or row.get("expiration_minutes")!=1
-            or row.get("ativo")!=ASSET or row.get("provider")!="twelvedata"
-            or row.get("eligible") is not True or row.get("status")!="PENDENTE"
-            or time_of(row["entry_at"])!=entry
-            or time_of(row["target_at"])!=entry+timedelta(minutes=1)):
+        try:
+            version=row["strategy_version"]
+            if (version not in (LAB,TIMING) or row["expiration_minutes"]!=1
+                or row["ativo"]!=ASSET or row["provider"]!="twelvedata"
+                or row["eligible"] is not True or row["status"]!="PENDENTE"
+                or time_of(row["entry_at"])!=entry
+                or time_of(row["target_at"])!=entry+timedelta(minutes=1)):
+                continue
+            features=row["features"]
+            if version==LAB:
+                if (features.get("independent") is not True or features["confirmations"]<2
+                    or not 0 <= (now-time_of(features["quote_timestamp"])).total_seconds() <= 15):
+                    continue
+            else:
+                from expiry_lab import horizon_filter
+                if not horizon_filter(1,{"checks":features["filter_checks"]})[0]:
+                    continue
+                # Timing v1 starts with any one fresh, confirmed baseline.
+                if not any((row["direction"]==side and 0 <= (now-time_of(ts)).total_seconds() <= 15)
+                           for profile in features["baseline_profiles"] if profile in VERSIONS
+                           for side,ts in candidates[VERSIONS[profile]]):
+                    continue
+            candidates[version].add((row["direction"],_iso(row["observed_at"])))
+        except (KeyError,TypeError,ValueError,AttributeError):
             continue
-        features=row["features"]
-        if (features.get("independent") is not True or features.get("confirmations",0)<2
-            or not 0 <= (now-time_of(features["quote_timestamp"])).total_seconds() <= 15):
-            return None
-        sides.add(row["direction"])
-        sources.add((LAB,_iso(row["observed_at"])))
-    if len(sides)!=1 or not sides <= {"CALL","PUT"}:
-        return None
-    ref=sha256(("demo-m1|"+ASSET+"|"+_iso(entry)).encode()).hexdigest()[:12]
-    return dict(reference=ref,entry=_iso(entry),direction=sides.pop(),
-                sources=sorted(sources),expiry=1,broker_verified=False)
+    items=[]
+    for version,values in candidates.items():
+        if len(values)!=1:
+            continue
+        direction,observed=next(iter(values))
+        if direction not in ("CALL","PUT") or not 0 <= (now-time_of(observed)).total_seconds() <= 15:
+            continue
+        key="|".join(("demo-m1",ASSET,_iso(entry),version))
+        items.append(dict(reference=sha256(key.encode()).hexdigest()[:12],
+                          entry=_iso(entry),direction=direction,model=version,
+                          sources=[(version,observed)],expiry=1,broker_verified=False))
+    if len({item["direction"] for item in items})>1:
+        for item in items:
+            item["disagreement"]=True
+    return items
 
 
 def timely(item, now):
@@ -84,24 +119,17 @@ def timely(item, now):
 
 def origin(item):
     sources={v for v,_ in item["sources"]}
-    labels=[]
-    if VERSIONS["conservador"] in sources:
-        labels.append("M1 padrão")
-    if VERSIONS["equilibrado"] in sources:
-        labels.append("M1 equilibrado")
-    if VERSIONS["exploratorio"] in sources:
-        labels.append("M1 exploratório")
-    if LAB in sources:
-        labels.append("Horizonte Independente M1")
-    return " + ".join(labels)
+    return " + ".join(label for v,label in NAMES.items() if v in sources)
 
 
 def message(item):
     entry=time_of(item["entry"]).astimezone(BRT)
     end=entry+timedelta(minutes=1)
     label=origin(item)
-    if any(v==LAB or v.startswith("experimental-") for v,_ in item["sources"]):
+    if any(v in (LAB,TIMING) or v.startswith("experimental-") for v,_ in item["sources"]):
         label+="\n🧪 "+TAG
+    if item.get("disagreement"):
+        label+="\n⚠️ Modelos em direções opostas. Compare apenas na demo."
     return (f"TRADER AI PRO | M1 • CONTA DEMO\n{label}\n"
             f"EUR/USD Digital • {item['direction']} • 1 min\n"
             f"Entrada {entry:%d/%m %H:%M:%S} BRT • vencimento {end:%H:%M:%S}\n"
@@ -114,13 +142,36 @@ def publish(events, independent, clock=utc, db=None, sender=None):
     now=clock()
     if not active(now) or not (events or independent):
         return "inactive_or_empty"
-    item=build(events,independent,now)
-    if not item or not timely(item,now):
+    items=[item for item in build(events,independent,now) if timely(item,now)]
+    if not items:
         return "blocked"
     db=db if db is not None else _client()
+    results=[]
+    for item in items:
+        try:
+            results.append(_publish_one(item,db,clock,sender))
+        except Exception:
+            logger.warning("Falha isolada no alerta M1 de %s. Sem reenvio.",item["model"])
+            results.append("error")
+    return results[0] if len(results)==1 else dict(zip((i["model"] for i in items),results))
+
+
+_last_send=None
+
+
+def _pace():
+    global _last_send
+    if _last_send is not None:
+        time.sleep(max(0,1.05-(time.monotonic()-_last_send)))
+    _last_send=time.monotonic()
+
+
+def _publish_one(item,db,clock,sender):
     key="m1demo:"+item["reference"]
     capture={}
     def deliver(text):
+        if sender is None:
+            _pace()
         if not timely(item,clock()):
             return "expired"
         return (sender or send_text)(text,capture=capture)
@@ -155,21 +206,35 @@ def poll(now=None, db=None):
     history=list(_pages(lambda:db.table(TABLE).select("delivery_key,state,payload")
         .like("delivery_key","m1demo:%").gte("created_at",start).order("delivery_key")))
     seen={r["delivery_key"] for r in history}
+    cache={}
     for receipt in history:
         key=receipt["delivery_key"]
         if receipt["state"]!="sent" or key.endswith(":result") or key+":result" in seen:
             continue
-        item=receipt["payload"]
-        if time_of(item["entry"])+timedelta(minutes=2)>now:
-            continue
-        rows=[]
-        tables={"laboratorio_horizontes_v1" if version==LAB else "pesquisa_sinais"
-                for version,_ in item["sources"]}
-        for table in tables:
-            rows.extend(db.table(table).select("strategy_version,observed_at,entry_at,target_at,direction,expiration_minutes,status")
-                        .eq("entry_at",item["entry"]).eq("expiration_minutes",1)
-                        .eq("provider","twelvedata").eq("ativo",ASSET).limit(12).execute().data or [])
-        text=result_text(item,rows)
-        if text:
-            _send_once(db,key+":result","market",text,
-                       lambda msg:send_text(msg,reply_to=item.get("telegram_message")))
+        try:
+            _settle(db,receipt,now,cache)
+        except Exception:
+            logger.warning("Falha isolada na conferência de resultado M1.")
+
+
+def _settle(db,receipt,now,cache):
+    key=receipt["delivery_key"]
+    item=receipt["payload"]
+    if time_of(item["entry"])+timedelta(minutes=2)>now:
+        return
+    rows=[]
+    tables={"laboratorio_horizontes_v1" if version in (LAB,TIMING) else "pesquisa_sinais"
+            for version,_ in item["sources"]}
+    for table in tables:
+        lookup=(table,item["entry"])
+        if lookup not in cache:
+            cache[lookup]=(db.table(table).select("strategy_version,observed_at,entry_at,target_at,direction,expiration_minutes,status")
+                           .eq("entry_at",item["entry"]).eq("expiration_minutes",1)
+                           .eq("provider","twelvedata").eq("ativo",ASSET).limit(12).execute().data or [])
+        rows.extend(cache[lookup])
+    text=result_text(item,rows)
+    if text:
+        def reply(msg):
+            _pace()
+            return send_text(msg,reply_to=item.get("telegram_message"))
+        _send_once(db,key+":result","market",text,reply)

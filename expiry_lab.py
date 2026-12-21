@@ -192,6 +192,14 @@ def run_lab_cycle(asset, frame, events, diagnostics, client=None, now=None, quot
                 row["features"]["extension_guard_v1"],row["expiration_minutes"])
         result = db.table(TABLE).upsert(rows,on_conflict=",".join(KEYS),ignore_duplicates=True).execute()
         recorded = len(result.data or [])
+        # Only a fresh INSERT can produce a Timing notification. Never replay a
+        # candidate, rejected row, pending settlement or a duplicate on restart.
+        if independent_inserts is not None:
+            independent_inserts.extend(
+                r for r in (result.data or [])
+                if r.get("strategy_version")==VERSIONS[1] and r.get("eligible") is True
+                and r.get("expiration_minutes")==1 and r.get("status")=="PENDENTE"
+            )
     due = current-pd.Timedelta(minutes=1)
     pending = (db.table(TABLE).select("*").eq("provider","twelvedata").eq("ativo",asset)
                .eq("status","PENDENTE").lte("target_at",due.isoformat())

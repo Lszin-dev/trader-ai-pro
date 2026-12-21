@@ -59,16 +59,58 @@ class DemoTests(unittest.TestCase):
         self.assertIn(m.TAG,text)
         self.assertNotIn("M5",text)
 
-    def test_joint_one_message(self):
-        self.dispatch([self.event,self.event],[self.lab])
-        self.send.assert_called_once()
-        msg=self.send.call_args.args[0]
-        self.assertIn("M1 padrão + Horizonte",msg)
-        self.assertIn(m.TAG,msg)
+    def timing(self):
+        checks=dict.fromkeys(("ema_1m","macd_1m","price_1m","rsi_1m","momentum_1m","candle_1m"),True)
+        return dict(self.lab,strategy_version=m.TIMING,
+                    features=dict(filter_checks=checks,baseline_profiles=["conservador"]))
 
-    def test_conflict(self):
+    def test_each_model_once(self):
+        events=[dict(self.event,profile=p) for p in m.VERSIONS]
+        self.dispatch(events*2,[self.lab,self.timing()]*2)
+        messages=[c.args[0] for c in self.send.call_args_list]
+        self.assertEqual(len(messages),5)
+        self.assertEqual(len({c.args[0]["delivery_key"] for c in self.insert.call_args_list}),5)
+        for label in m.NAMES.values():
+            self.assertEqual(sum(label in msg for msg in messages),1)
+        self.assertEqual(sum(m.TAG in msg for msg in messages),4)
+        for c in self.insert.call_args_list:
+            self.assertEqual(len(c.args[0]["payload"]["sources"]),1)
+
+    def test_timing_without_original_or_horizon(self):
+        row=self.timing()
+        row["features"]["baseline_profiles"]=["exploratorio"]
+        self.dispatch([dict(self.event,profile="exploratorio")],[row])
+        self.assertEqual(self.send.call_count,2)
+        self.assertIn("Sinal M1 Timing",self.send.call_args_list[0].args[0])
+
+    def test_invalid_lab_does_not_block_original(self):
+        row=self.timing()
+        row["features"]["filter_checks"]["macd_1m"]=False
+        self.dispatch([self.event],[row,dict(self.lab,features={})])
+        self.send.assert_called_once()
+        self.assertIn("Sinal M1 Original",self.send.call_args.args[0])
+
+    def test_cross_model_conflict_is_visible(self):
         self.dispatch([self.event],[dict(self.lab,direction="CALL")])
-        self.send.assert_not_called()
+        self.assertEqual(self.send.call_count,2)
+        for c in self.send.call_args_list:
+            self.assertIn("direções opostas",c.args[0])
+
+    def test_intra_model_conflict_blocked(self):
+        self.dispatch([self.event,dict(self.event,direction="CALL")],[self.lab])
+        self.send.assert_called_once()
+        self.assertIn("Horizonte Independente",self.send.call_args.args[0])
+
+    def test_slow_first_send_does_not_force_late_second(self):
+        clock=Mock(side_effect=[self.now,self.now,self.now+timedelta(seconds=50)])
+        self.dispatch([self.event],[self.lab],clock)
+        self.send.assert_called_once()
+
+    def test_failed_first_send_isolated(self):
+        self.send.side_effect=[RuntimeError(),"sent"]
+        result=self.dispatch([self.event],[self.lab])
+        self.assertEqual(result[m.LAB],"sent")
+        self.assertEqual(result["technical-v2.1"],"error")
 
     def test_m5_and_unconfirmed(self):
         for change in [dict(strategy_version="lab-independent-m5-v1"),dict(expiration_minutes=5),
@@ -108,9 +150,15 @@ class DemoTests(unittest.TestCase):
         self.send.assert_not_called()
 
     def test_cross_results(self):
-        item=m.build([self.event],[self.lab],self.now)
+        original,horizon=m.build([self.event],[self.lab],self.now)
+        item=dict(original,sources=original["sources"]+horizon["sources"])  # legacy receipt
         lab=dict(self.lab,status="ACERTO")
         regular=dict(lab,strategy_version="technical-v2.1")
+        self.assertIn("GREEN SIMULADO",m.result_text(original,[regular]))
+        self.assertIsNone(m.result_text(horizon,[regular]))
+        timing=m.build([self.event],[self.timing()],self.now)[1]
+        self.assertIsNone(m.result_text(timing,[regular,lab]))
+        self.assertIn("Sinal M1 Timing",m.result_text(timing,[dict(lab,strategy_version=m.TIMING)]))
         self.assertIsNone(m.result_text(item,[regular]))
         self.assertIsNone(m.result_text(item,[regular,dict(lab,expiration_minutes=5)]))
         self.assertIn("GREEN SIMULADO",m.result_text(item,[regular,lab]))
@@ -131,7 +179,7 @@ class DemoTests(unittest.TestCase):
 
     @patch.object(m,"QUALITY_HOLD",True)
     def test_result_reply_and_no_retry(self):
-        item=m.build([],[self.lab],self.now)
+        item=m.build([],[self.lab],self.now)[0]
         item["telegram_message"]={"chat_id":"-123","message_id":33}
         row={"delivery_key":"m1demo:"+item["reference"],"state":"sent","payload":item}
         cursor=Mock()
@@ -151,3 +199,25 @@ class DemoTests(unittest.TestCase):
         with patch.object(m,"_pages",return_value=[row,dict(row,delivery_key=row["delivery_key"]+":result")]),patch.object(m,"_send_once") as once:
             m.poll(self.now+timedelta(minutes=5),self.db)
             once.assert_not_called()
+
+    def test_lab_results_reply_to_correct_message_and_query_once(self):
+        items=m.build([self.event],[self.lab,self.timing()],self.now)[1:]
+        history=[]
+        rows=[]
+        for idx,item in enumerate(items,1):
+            item["telegram_message"]={"message_id":idx,"chat_id":"-123"}
+            history.append(dict(delivery_key="m1demo:"+item["reference"],state="sent",payload=item))
+            rows.append(dict(self.lab,strategy_version=item["model"],status="ACERTO" if idx==1 else "ERRO"))
+        cursor=self.db.table.return_value
+        for method in ("select","eq","limit"):
+            getattr(cursor,method).return_value=cursor
+        cursor.execute.return_value.data=rows
+        with patch.object(m,"_pages",return_value=history),patch.object(m,"_send_once") as once,patch.object(m,"send_text") as send,patch.object(m,"_pace"):
+            m.poll(self.now+timedelta(minutes=5),self.db)
+            self.db.table.assert_called_once_with("laboratorio_horizontes_v1")
+            self.assertEqual(once.call_count,2)
+            for idx,call in enumerate(once.call_args_list):
+                self.assertEqual(call.args[1],history[idx]["delivery_key"]+":result")
+                call.args[4](call.args[3])
+                self.assertEqual(send.call_args.kwargs["reply_to"]["message_id"],idx+1)
+                self.assertIn(("GREEN","RED")[idx],call.args[3])
