@@ -203,13 +203,32 @@ def _pace():
     _last_send=time.monotonic()
 
 
+def _send_checked(text,diagnostic,still_valid,**options):
+    """Retry only an explicit, short 429 rejection, never an ambiguous send."""
+    result=send_text(text,diagnostic=diagnostic,**options)
+    wait=diagnostic.get("retry_after")
+    if (result!="unconfirmed" or diagnostic.get("cause")!="rate_limit"
+            or type(wait)!=int or not 1<=wait<=3):
+        return result
+    time.sleep(wait)
+    _pace()
+    if not still_valid():
+        diagnostic["retry_skipped"]="stale"
+        return result
+    diagnostic.clear()
+    diagnostic["first_429_wait"]=wait
+    return send_text(text,diagnostic=diagnostic,**options)
+
+
 def _publish_one(item,db,clock,sender):
     key="m1demo:"+item["reference"]
     capture={}
+    diagnostic={}
     def deliver(text):
         if sender is None:
             _pace()
         if not timely(item,clock()):
+            diagnostic["cause"]="late_or_session_closed"
             return "expired"
         if sender is not None:
             return sender(text,capture=capture)
@@ -217,12 +236,9 @@ def _publish_one(item,db,clock,sender):
             text=text.split("Responda aqui")[0]+(
                 ("Resultado simulado automático. " if automatic_results() else "")
                 +"Após vencer, feedback da demo opcional. Corrija em até 24 h da entrada.")
-            return send_text(text,capture=capture,keyboard=m1_feedback.keyboard(item["reference"]))
-        return send_text(text,capture=capture)
-    result=_send_once(db,key,"market",message(item),deliver,payload=item)
-    if result=="sent" and capture:
-        db.table(TABLE).update({"payload":dict(item,telegram_message=capture)}).eq("delivery_key",key).execute()
-    return result
+            return _send_checked(text,diagnostic,lambda:timely(item,clock()),capture=capture,keyboard=m1_feedback.keyboard(item["reference"]))
+        return _send_checked(text,diagnostic,lambda:timely(item,clock()),capture=capture)
+    return _send_once(db,key,"market",message(item),deliver,payload=item,diagnostic=diagnostic,capture=capture)
 
 
 def result_text(item,rows):
@@ -293,7 +309,8 @@ def _settle(db,receipt,now,cache):
         rows.extend(cache[lookup])
     text=result_text(item,rows)
     if text:
+        diagnostic={}
         def reply(msg):
             _pace()
-            return send_text(msg,reply_to=item.get("telegram_message"))
-        _send_once(db,key+":result","market",text,reply)
+            return _send_checked(msg,diagnostic,lambda:True,reply_to=item.get("telegram_message"))
+        _send_once(db,key+":result","market",text,reply,diagnostic=diagnostic)

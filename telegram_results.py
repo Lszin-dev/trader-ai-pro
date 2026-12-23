@@ -67,7 +67,7 @@ def send_result_reply(message, receipt):
     # No colored outcome card without an independently verified settlement.
     return send_text(message, reply_to=original)
 
-def _send_once(db,key,kind,message,sender,*,payload=None):
+def _send_once(db,key,kind,message,sender,*,payload=None,diagnostic=None,capture=None):
     # Atomic unique-key claim before external side effect. No replay after ambiguous delivery.
     record={"delivery_key":key,"kind":kind,"state":"attempted"}
     if payload is not None:
@@ -77,7 +77,14 @@ def _send_once(db,key,kind,message,sender,*,payload=None):
     if not claimed:
         return "duplicate"
     outcome = sender(message)
-    db.table(TABLE).update({"state":"sent" if outcome=="sent" else "unconfirmed"}).eq("delivery_key",key).execute()
+    change={"state":"sent" if outcome=="sent" else "unconfirmed"}
+    if diagnostic is not None:
+        detail=dict(diagnostic)
+        detail["outcome"]=outcome
+        change["payload"]=dict(payload or {},delivery=detail)
+        if outcome=="sent" and capture:
+            change["payload"]["telegram_message"]=dict(capture)
+    db.table(TABLE).update(change).eq("delivery_key",key).execute()
     return outcome
 
 def result_messages(receipt, rows):
@@ -234,3 +241,4 @@ def poll_results_and_daily(now=None,client=None,sender=None):
     except Exception:
         # Avoid leaking database credentials or chat token; never interrupt market monitoring.
         logger.warning("Telegram: processamento de resultados/relatório indisponível.")
+

@@ -2,6 +2,7 @@
 import os
 import json
 import logging
+import time
 import re
 import hmac
 from html import escape
@@ -50,7 +51,7 @@ def format_telegram_html(message):
     return "\n".join(output)
 
 
-def send_text(message, session=None, *, capture=None, reply_to=None, keyboard=None):
+def send_text(message, session=None, *, capture=None, reply_to=None, keyboard=None, diagnostic=None):
     token=os.getenv("TELEGRAM_BOT_TOKEN","").strip()
     chat=os.getenv("TELEGRAM_CHAT_ID","").strip()
     if not token or not re.fullmatch(r"-?[1-9][0-9]*",chat):
@@ -69,9 +70,19 @@ def send_text(message, session=None, *, capture=None, reply_to=None, keyboard=No
             if type(message_id) is not int or message_id <= 0:
                 return "invalid_reply"
             payload["reply_parameters"]={"message_id":message_id,"allow_sending_without_reply":True}
+        started=time.monotonic()
         response=http.post("https://api.telegram.org/bot"+token+"/sendMessage",
             json=payload,timeout=(3,5),allow_redirects=False)
-        data=response.json() if response.status_code==200 else {}
+        if diagnostic is not None:
+            diagnostic.update(http=response.status_code,elapsed_ms=round((time.monotonic()-started)*1000))
+        data=response.json() if response.status_code in (200,429) else {}
+        if response.status_code==429 and data.get("ok") is False and diagnostic is not None:
+            wait=(data.get("parameters") or {}).get("retry_after")
+            if type(wait) is int and wait>0:
+                diagnostic["retry_after"]=wait
+            diagnostic["cause"]="rate_limit"
+        if response.status_code!=200:
+            data={}
         if data.get("ok") is True:
             result=data.get("result") or {}
             if capture is not None and isinstance(result,dict):
@@ -80,8 +91,14 @@ def send_text(message, session=None, *, capture=None, reply_to=None, keyboard=No
                 if type(ident) is int and ident>0 and isinstance(actual_chat,dict) and str(actual_chat.get("id"))==chat:
                     capture.update({"message_id":ident,"chat_id":chat})
             return "sent"
+        if diagnostic is not None:
+            diagnostic.setdefault("cause","http_rejected" if 400<=response.status_code<500 else "ambiguous")
         logger.warning("Telegram não confirmou a entrega (HTTP %s).",response.status_code)
-    except Exception:
+    except Exception as exc:
+        if diagnostic is not None:
+            diagnostic["cause"]=type(exc).__name__ if type(exc).__name__ in (
+                "ConnectTimeout","ReadTimeout","ConnectionError","Timeout","JSONDecodeError"
+            ) else "ambiguous"
         # Never log a request exception: its URL can contain the bot token.
         logger.warning("Telegram: entrega não confirmada; monitoramento continua.")
     return "unconfirmed"
