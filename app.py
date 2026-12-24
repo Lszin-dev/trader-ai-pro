@@ -219,13 +219,8 @@ def monitor(advanced):
             else:
                 st.caption("O estado anterior não representa uma oportunidade atual.")
         with b:
-            score=d.get("technical_score") if eligible else None
-            st.metric("Score técnico",num(score,0,"/100"))
-            try:
-                v=float(score)
-                if math.isfinite(v): st.progress(min(1.,max(0.,v/100)))
-            except (ValueError,TypeError): pass
-            st.caption("Confluência de regras, não chance de acerto.")
+            st.metric("Revalidação", "Confirmada" if validated else "Pendente" if eligible and candidate in ("CALL","PUT") else "—")
+            st.caption("A revalidação verifica a cotação do provedor. A IQ exige conferência separada.")
         a,b,c=st.columns(3)
         a.metric("Último fechamento",num(d.get("last_close"),5))
         b.metric("Confirmações",f"{confirmations}/{required}" if eligible else "—")
@@ -294,7 +289,8 @@ def monitor(advanced):
     if advanced:
         st.subheader("Terminal técnico")
         c1,c2,c3=st.columns(3)
-        c1.metric("Qualidade publicada",str(d.get("quality","—")))
+        c1.metric("Confluência técnica",num(d.get("technical_score"),1,"/100"))
+        c1.caption("A pontuação resume filtros técnicos. Uma nota maior não garante mais acertos.")
         c2.metric("Atraso na coleta",num(d.get("feed_lag_seconds"),0," s"))
         c3.metric("Idade do estado",num(ra,0," s"))
         if not eligible: st.caption("Detalhes disponíveis são históricos, não atuais.")
