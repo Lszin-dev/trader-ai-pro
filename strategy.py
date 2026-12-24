@@ -1,6 +1,6 @@
 """Motor de estratégia do TRADER AI PRO.
 
-O score retornado por este módulo mede apenas a qualidade/confluência técnica
+O score retornado por este módulo mede a confluência técnica
 segundo as regras implementadas. Ele NÃO é probabilidade de acerto.
 """
 from __future__ import annotations
@@ -23,16 +23,6 @@ def _wait(reason: str, score: float = 0.0, metrics=None, checks=None) -> Dict[st
         "metrics": metrics or {},
         "checks": checks or {},
     }
-
-
-def _quality(score: float) -> str:
-    if score >= 88:
-        return "MUITO FORTE"
-    if score >= 82:
-        return "FORTE"
-    if score >= MIN_TECHNICAL_SCORE:
-        return "BOA"
-    return "FRACA"
 
 
 def _trend_ratio(frame: pd.DataFrame, direction: str, periods: int = 3) -> float:
@@ -181,12 +171,9 @@ def analyze_market(data_1m: pd.DataFrame, data_5m: pd.DataFrame) -> Dict[str, ob
     label = "alta" if direction == "CALL" else "baixa"
     return {
         "signal": direction,
-        "reason": (
-            f"Confluência de {label} confirmada em 5M e 1M; "
-            f"score técnico {score:.1f}/100 ({_quality(score)})."
-        ),
+        "reason": f"Regras técnicas de {label} atendidas em 5M e 1M.",
         "score": round(score, 1),
-        "quality": _quality(score),
+        "quality": "REGRAS ATENDIDAS",
         "direction_diagnostics": direction_diagnostics,
         "metrics": metrics,
         "checks": checks,
