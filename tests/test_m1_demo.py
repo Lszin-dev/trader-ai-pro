@@ -232,7 +232,9 @@ class DemoTests(unittest.TestCase):
             text=m.message(item)
             version=item["model"]
             self.assertIn(item["reference"],text)
-            self.assertEqual("Mais probabilidade de acerto" in text,version in expected)
+            self.assertNotIn("Mais probabilidade de acerto",text)
+            self.assertNotIn("⭐",text)
+            self.assertEqual("Histórico do modelo em simulação" in text,version in expected)
             if version in expected:
                 rank,rate=expected[version]
                 for part in (rank,rate,"14 a 20/12","não prevê esta entrada",m.TAG,"CONTA DEMO"):
