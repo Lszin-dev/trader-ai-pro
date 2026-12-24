@@ -417,7 +417,6 @@ def notify_research(rows, inserted, now=None, sender=None):
         message=("TRADER AI PRO | Pesquisa simulada\n"
             f"Nova observação técnica registrada: {r['ativo']}\n"
             f"Horário da análise (Brasília): {local}\n"
-            f"Score técnico: {float(r['score']):.0f}/100 (não é probabilidade)\n"
             "Fonte: Twelve Data | Avaliações hipotéticas 1M e 5M.\n"
             "Não é ordem nem indicação de entrada real.\n"
             "Painel: https://trader-ai-pro-v2.streamlit.app/")
