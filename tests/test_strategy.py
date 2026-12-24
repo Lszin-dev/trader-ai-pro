@@ -35,6 +35,16 @@ def make_frame(direction="up", rsi=None, atr=0.001):
 
 
 class AnalyzeMarketTests(unittest.TestCase):
+    def test_max_score_is_diagnostic_only_in_presentation(self):
+        for direction in ("up", "down"):
+            with self.subTest(direction=direction):
+                result = analyze_market(make_frame(direction), make_frame(direction))
+                self.assertEqual(result["score"], 100.0)
+                self.assertEqual(result["quality"], "REGRAS ATENDIDAS")
+                self.assertNotIn("100", result["reason"])
+                self.assertNotIn("FORTE", result["reason"])
+
+
     def test_returns_call_when_both_timeframes_confirm_uptrend(self):
         result = analyze_market(make_frame("up"), make_frame("up"))
         self.assertEqual(result["signal"], "CALL")
