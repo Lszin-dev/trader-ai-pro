@@ -13,7 +13,7 @@ from telegram_results import TABLE, VERSIONS, STATUS, _send_once, _client, _iso,
 
 BRT = ZoneInfo("America/Sao_Paulo")
 START = datetime(2026,12,20,23,tzinfo=BRT)
-STOP = datetime(2026,12,27,tzinfo=BRT)
+STOP = datetime(2026,12,31,tzinfo=BRT)
 ASSET = "FOREX:EURUSD"
 LAB = "lab-independent-m1-v1"
 TAG = "sinal experimental a ser testado"

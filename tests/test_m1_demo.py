@@ -8,7 +8,7 @@ from expiry_lab import record_independent
 
 class DemoTests(unittest.TestCase):
     def setUp(self):
-        self.now=datetime(2026,12,21,13,0,5,tzinfo=timezone.utc)
+        self.now=datetime(2026,12,24,13,0,5,tzinfo=timezone.utc)
         self.entry=self.now.replace(second=0)+timedelta(minutes=1)
         self.event=dict(asset=m.ASSET,direction="PUT",profile="conservador",
                         event_at=self.now.isoformat(),entry_at=self.entry.isoformat())
