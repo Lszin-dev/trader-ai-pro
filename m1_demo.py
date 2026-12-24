@@ -147,7 +147,7 @@ def historical_badge(item,entry):
     if rank>2:
         return ""
     pct=f"{100*wins/(wins+losses):.2f}".replace(".",",")
-    return ("⭐ Mais probabilidade de acerto (estimativa histórica)\n"
+    return ("Histórico do modelo em simulação\n"
             f"{rank}º de {len(BENCHMARK)} • Testes de 14 a 20/12 • {wins}/{wins+losses} ({pct}%)\n"
             "Base de velas. A taxa histórica não prevê esta entrada.\n")
 
