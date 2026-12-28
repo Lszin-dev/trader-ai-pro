@@ -186,7 +186,14 @@ def publish(events, independent, clock=utc, db=None, sender=None):
             results.append("paused_three_losses")
             continue
         try:
-            results.append(_publish_one(item,db,clock,sender))
+            outcome=_publish_one(item,db,clock,sender)
+            results.append(outcome)
+            if sender is None and outcome=="sent":
+                try:
+                    from m1_private import after_group
+                    after_group(item,outcome,clock,timely)
+                except Exception:
+                    logger.warning("Cópia privada indisponível. Grupo preservado.")
         except Exception:
             logger.warning("Falha isolada no alerta M1 de %s. Sem reenvio.",item["model"])
             results.append("error")
