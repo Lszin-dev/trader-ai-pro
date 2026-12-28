@@ -150,6 +150,16 @@ def independent_rows(asset, frame, diagnostics, quote, now, states):
         rows.append(row)
     return rows
 
+def _continuation(rows,frame,update=None,current=None):
+    try:
+        from m5_continuation import annotate
+        for row in rows:
+            annotate(row,frame,update,current)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).warning("Diagnóstico de continuidade M5 indisponível.")
+
+
 def record_independent(db,asset,frame,diagnostics,quote,now=None,independent_inserts=None):
     current=pd.Timestamp(datetime.now(timezone.utc) if now is None else now)
     rows=independent_rows(asset,frame,diagnostics,quote,current,INDEPENDENT_STATE)
@@ -161,6 +171,7 @@ def record_independent(db,asset,frame,diagnostics,quote,now=None,independent_ins
           and can_schedule(actual.to_pydatetime(),r["entry_at"],expiry=r["expiration_minutes"])]
     if not rows:
         return 0
+    _continuation(rows,frame)
     inserted=db.table(TABLE).upsert(rows,on_conflict=",".join(KEYS),ignore_duplicates=True).execute().data or []
     for row in inserted:
         expiry=row["expiration_minutes"]
@@ -190,6 +201,7 @@ def run_lab_cycle(asset, frame, events, diagnostics, client=None, now=None, quot
             row["features"]["quality_hypotheses_v1"] = study_quality(
                 frame,row["direction"],current,quote,timing,
                 row["features"]["extension_guard_v1"],row["expiration_minutes"])
+        _continuation(rows,frame)
         result = db.table(TABLE).upsert(rows,on_conflict=",".join(KEYS),ignore_duplicates=True).execute()
         recorded = len(result.data or [])
         # Only a fresh INSERT can produce a Timing notification. Never replay a
@@ -227,6 +239,7 @@ def run_lab_cycle(asset, frame, events, diagnostics, client=None, now=None, quot
             update["features"] = features
         except Exception:
             pass  # Diagnostics must never block baseline settlement.
+        _continuation([row],frame,update,current)
         query=db.table(TABLE).update(update).eq("status","PENDENTE")
         for key in KEYS:
             query=query.eq(key,row[key])

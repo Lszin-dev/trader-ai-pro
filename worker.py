@@ -135,6 +135,7 @@ def _persist_state(provider: str, result: Dict[str, object], data_1m=None) -> No
             details["learning_lab"]=REPORT
             from calendar_health import calendar_health
             details["calendar_health"]=calendar_health()
+            details["m5_study"]="m5_continuation_v1"
         if provider=="twelvedata":
             details["digital_session"]=digital_status()
             details["forex_session"]=forex_session_status()
