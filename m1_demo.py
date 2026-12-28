@@ -252,20 +252,53 @@ def result_text(item,rows):
         if len(matched)!=1 or matched[0]["status"] not in STATUS:
             return None
         statuses.add(matched[0]["status"])
-        if version in (LAB,TIMING) and len(item["sources"])==1:
-            features=matched[0].get("features") or {}
-            ws=features.get("ws_settlement_v1") or {}
-            other=ws.get("ws_status")
-            if (ws.get("state")=="observed" and ws.get("rest_status")==matched[0]["status"]
-                and other in ("ACERTO","ERRO","EMPATE") and matched[0]["status"] in ("ACERTO","ERRO","EMPATE")):
-                note="Concordância" if other==matched[0]["status"] else "⚠️ DIVERGÊNCIA"
-                transport=f"{note} • WebSocket Twelve Data • {STATUS[other]}\n"
-            else:
-                transport="Sem comparação válida com o WebSocket.\n"
+    entry=time_of(item["entry"]).astimezone(BRT)
     outcome=STATUS[next(iter(statuses))] if len(statuses)==1 else "DIVERGÊNCIA • conferir"
-    return (f"TRADER AI PRO | M1 • SIMULAÇÃO\n{origin(item)}\n"
+    headline="SIMULAÇÃO • SOMENTE VELAS"
+    if len(statuses)>1:
+        headline="⚠️ DIVERGÊNCIA ENTRE MODELOS"
+    elif len(item["sources"])==1:
+        other,lab_only=_stream_result(matched[0],rows)
+        if other:
+            headline=("Concordância • SIMULAÇÃO" if other==matched[0]["status"]
+                      else "⚠️ DIVERGÊNCIA • RESULTADO INCONCLUSIVO")
+            source="WebSocket Twelve Data" + (" (laboratório Timing)" if lab_only else "")
+            transport=f"{source} • {STATUS[other]}\n"
+        else:
+            transport="Sem comparação válida com o WebSocket.\n"
+    return (f"{headline}\nTRADER AI PRO | M1 • {origin(item)}\n"
             f"EUR/USD • {item['direction']} • #{item['reference']}\n"
+            f"{entry:%d/%m %H:%M} → {entry+timedelta(minutes=1):%H:%M} BRT\n"
             f"Twelve Data • velas • {outcome}\n{transport}IQ Option não verificada. Confira na demo.")
+
+
+def _stream_result(primary,rows):
+    """Read-only diagnostic. Never change settlement, locks or manual votes."""
+    try:
+        row=primary
+        lab_only=primary["strategy_version"] not in (LAB,TIMING)
+        if lab_only:
+            matches=[r for r in rows if r.get("strategy_version")==TIMING
+                     and r.get("direction")==primary["direction"]
+                     and r.get("expiration_minutes")==1
+                     and time_of(r["entry_at"])==time_of(primary["entry_at"])
+                     and time_of(r["target_at"])==time_of(primary["target_at"])]
+            if len(matches)!=1:
+                return None,False
+            row=matches[0]
+            if row["status"]!=primary["status"] or any(
+                    not 0<float(primary[k])==float(row[k])<float("inf")
+                    for k in ("entry_price","final_price")):
+                return None,False
+        ws=row["features"]["ws_settlement_v1"]
+        other=ws["ws_status"]
+        labels=("ACERTO","ERRO","EMPATE")
+        if (ws["state"]=="observed" and ws["rest_status"]==primary["status"]
+                and primary["status"] in labels and other in labels):
+            return other,lab_only
+    except (KeyError,TypeError,ValueError,AttributeError,OverflowError):
+        pass
+    return None,False
 
 
 def automatic_results():
@@ -300,12 +333,19 @@ def _settle(db,receipt,now,cache):
     rows=[]
     tables={"laboratorio_horizontes_v1" if version in (LAB,TIMING) else "pesquisa_sinais"
             for version,_ in item["sources"]}
-    for table in tables:
+    if tables=={"pesquisa_sinais"} and len(item["sources"])==1:
+        tables.add("laboratorio_horizontes_v1")
+    for table in sorted(tables,reverse=True):
         lookup=(table,item["entry"])
         if lookup not in cache:
-            cache[lookup]=(db.table(table).select("strategy_version,observed_at,entry_at,target_at,direction,expiration_minutes,status,features")
-                           .eq("entry_at",item["entry"]).eq("expiration_minutes",1)
-                           .eq("provider","twelvedata").eq("ativo",ASSET).limit(12).execute().data or [])
+            try:
+                cache[lookup]=(db.table(table).select("strategy_version,observed_at,entry_at,target_at,direction,expiration_minutes,status,features,entry_price,final_price")
+                               .eq("entry_at",item["entry"]).eq("expiration_minutes",1)
+                               .eq("provider","twelvedata").eq("ativo",ASSET).limit(12).execute().data or [])
+            except Exception:
+                if table=="laboratorio_horizontes_v1" and len(item["sources"])==1 and item["sources"][0][0] not in (LAB,TIMING):
+                    continue
+                raise
         rows.extend(cache[lookup])
     text=result_text(item,rows)
     if text:

@@ -292,3 +292,41 @@ class DemoTests(unittest.TestCase):
             self.assertTrue(m.automatic_results())
             for vote in ({},{"abc":{"choice":"RED"}},{"abc":{"choice":"NAO_ENTREI"}}):
                 self.assertIn("GREEN SIMULADO",m.result_text(dict(item,demo_replies=vote),rows))
+
+    def test_conflict_is_headline_both_directions_and_tie(self):
+        item=m.build([],[self.lab],self.now)[0]
+        for rest,ws in (("ERRO","ACERTO"),("ACERTO","ERRO"),("ACERTO","EMPATE")):
+            row=dict(self.lab,status=rest,features={"ws_settlement_v1":{
+                "state":"observed","rest_status":rest,"ws_status":ws}})
+            msg=m.result_text(item,[row])
+            self.assertTrue(msg.startswith("⚠️ DIVERGÊNCIA • RESULTADO INCONCLUSIVO"))
+            self.assertIn(m.STATUS[rest],msg)
+            self.assertIn(m.STATUS[ws],msg)
+            self.assertEqual(row["status"],rest)
+
+    def test_timing_diagnostic_is_labeled_and_strict(self):
+        item=m.build([self.event],[],self.now)[0]
+        row=dict(self.lab,strategy_version=item["model"],status="ERRO",entry_price=1.1,final_price=1.2)
+        timing=dict(row,strategy_version=m.TIMING,features={"ws_settlement_v1":{
+            "state":"observed","rest_status":"ERRO","ws_status":"ACERTO"}})
+        self.assertIn("laboratório Timing",m.result_text(item,[row,timing]))
+        for update in (dict(entry_price=None),dict(final_price=1.21),dict(status="ACERTO"),
+                       dict(direction="CALL"),dict(expiration_minutes=5),dict(features=None),
+                       dict(target_at=item["entry"]),dict(entry_at="bad")):
+            msg=m.result_text(item,[row,dict(timing,**update)])
+            self.assertIn("SOMENTE VELAS",msg)
+            self.assertNotIn("GREEN SIMULADO",msg)
+        self.assertIn("SOMENTE VELAS",m.result_text(item,[row,timing,timing]))
+
+    def test_lab_outage_does_not_suppress_original(self):
+        item=m.build([self.event],[],self.now)[0]
+        row=dict(self.lab,strategy_version=item["model"],status="ERRO")
+        cursor=Mock()
+        for method in ("select","eq","limit"):
+            getattr(cursor,method).return_value=cursor
+        cursor.execute.return_value.data=[row]
+        self.db.table.side_effect=[cursor,RuntimeError("unavailable")]
+        with patch.object(m,"_send_once") as send:
+            m._settle(self.db,dict(delivery_key="key",payload=item),self.now+timedelta(minutes=5),{})
+            self.assertIn("RED SIMULADO",send.call_args.args[3])
+            self.assertIn("SOMENTE VELAS",send.call_args.args[3])
