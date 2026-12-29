@@ -147,7 +147,7 @@ def _persist_state(provider: str, result: Dict[str, object], data_1m=None) -> No
             details["forex_signals_allowed"]=bool(can_schedule_forex() and result.get("status")=="observed" and not details.get("quota_guard") and data_1m is not None and not data_1m.empty)
             details["digital_publication"]=digital_publication_state()
             details["m1_demo"]={"feedback":m1_feedback.snapshot(m1_demo.utc()),
-                                "result_format":"source_conflict_v2",
+                                "result_format":"demo_comparison_v3",
                                 "auto_results":m1_demo.automatic_results(),"armed":m1_demo.armed(), "open":m1_demo.active(m1_demo.utc()) and can_schedule(),
                                 "until":m1_demo.STOP.isoformat(), "mode":"M1_ONLY", "separate_models":True, "quality_hold":m1_demo.QUALITY_HOLD, "broker_verified":False}
             details["new_signals_allowed"]=bool(digital_publication_enabled() and can_schedule() and result.get("status")=="observed" and not details.get("quota_guard") and details.get("market_open") is not False)

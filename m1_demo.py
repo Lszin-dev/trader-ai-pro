@@ -248,9 +248,31 @@ def _publish_one(item,db,clock,sender):
     return _send_once(db,key,"market",message(item),deliver,payload=item,diagnostic=diagnostic,capture=capture)
 
 
+def _reported_demo(item):
+    """Only votes bound to this receipt. No identity, propagation or majority rule."""
+    replies=item.get("demo_replies") or {}
+    if not isinstance(replies,dict):
+        return "INVALID"
+    choices=set()
+    for vote in replies.values():
+        if not isinstance(vote,dict):
+            return "INVALID"
+        choice=vote.get("choice")
+        if choice=="NAO_ENTREI":
+            continue
+        if choice not in ("GREEN","RED","EMPATE"):
+            return "INVALID"
+        choices.add(choice)
+    if len(choices)>1:
+        return "MIXED"
+    return next(iter(choices),None)
+
+
 def result_text(item,rows):
     statuses=set()
     transport=""
+    other=None
+    source="WebSocket Twelve Data"
     for version,observed in item["sources"]:
         matched=[r for r in rows if r["strategy_version"]==version
                  and _iso(r["observed_at"])==observed and r["direction"]==item["direction"]
@@ -267,16 +289,31 @@ def result_text(item,rows):
     elif len(item["sources"])==1:
         other,lab_only=_stream_result(matched[0],rows)
         if other:
-            headline=("Concordância • SIMULAÇÃO" if other==matched[0]["status"]
+            headline=("SIMULAÇÃO • Concordância interna da Twelve Data" if other==matched[0]["status"]
                       else "⚠️ DIVERGÊNCIA • RESULTADO INCONCLUSIVO")
             source="WebSocket Twelve Data" + (" (laboratório Timing)" if lab_only else "")
             transport=f"{source} • {STATUS[other]}\n"
         else:
             transport="Sem comparação válida com o WebSocket.\n"
-    return (f"{headline}\nTRADER AI PRO | M1 • {origin(item)}\n"
+    report=_reported_demo(item)
+    labels={"ACERTO":"GREEN","ERRO":"RED","EMPATE":"EMPATE"}
+    candles=labels.get(next(iter(statuses))) if len(statuses)==1 else None
+    demo_line=""
+    if report:
+        if report in ("INVALID","MIXED"):
+            headline="⚠️ DEMO INCONCLUSIVA • conferir na plataforma"
+            demo_line="Feedbacks incompatíveis ou inválidos."
+        else:
+            mismatch=any(value!=report for value in (candles,labels.get(other)) if value)
+            headline=("⚠️ DIVERGÊNCIA • DEMO INFORMADA: " if mismatch else "DEMO INFORMADA: ")+report
+            demo_line="Feedback manual do grupo • sem validação automática da posição."
+        outcome=candles or "inconclusivo"
+        transport=(f"{source} • {labels[other]}\n" if other else "WebSocket sem comparação válida.\n")
+    first=(headline+"\n"+demo_line if demo_line else headline)
+    return (f"{first}\nTRADER AI PRO | M1 • {origin(item)}\n"
             f"EUR/USD • {item['direction']} • #{item['reference']}\n"
             f"{entry:%d/%m %H:%M} → {entry+timedelta(minutes=1):%H:%M} BRT\n"
-            f"Twelve Data • velas • {outcome}\n{transport}IQ Option não verificada. Confira na demo.")
+            f"Simulação Twelve Data • velas • {outcome}\n{transport}IQ Option não verificada. Confira na demo.")
 
 
 def _stream_result(primary,rows):
@@ -356,7 +393,7 @@ def _settle(db,receipt,now,cache):
         rows.extend(cache[lookup])
     text=result_text(item,rows)
     if text:
-        diagnostic={}
+        diagnostic={"format":"demo_comparison_v3","report_at_reply":_reported_demo(item) or "NONE"}
         def reply(msg):
             _pace()
             return _send_checked(msg,diagnostic,lambda:True,reply_to=item.get("telegram_message"))

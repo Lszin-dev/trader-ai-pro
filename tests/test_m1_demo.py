@@ -291,7 +291,7 @@ class DemoTests(unittest.TestCase):
         with patch.dict(m.m1_feedback.STATE,listener="off"):
             self.assertTrue(m.automatic_results())
             for vote in ({},{"abc":{"choice":"RED"}},{"abc":{"choice":"NAO_ENTREI"}}):
-                self.assertIn("GREEN SIMULADO",m.result_text(dict(item,demo_replies=vote),rows))
+                self.assertIn("velas • GREEN",m.result_text(dict(item,demo_replies=vote),rows).replace("🟢 ",""))
 
     def test_conflict_is_headline_both_directions_and_tie(self):
         item=m.build([],[self.lab],self.now)[0]
@@ -330,3 +330,34 @@ class DemoTests(unittest.TestCase):
             m._settle(self.db,dict(delivery_key="key",payload=item),self.now+timedelta(minutes=5),{})
             self.assertIn("RED SIMULADO",send.call_args.args[3])
             self.assertIn("SOMENTE VELAS",send.call_args.args[3])
+
+    def feedback_case(self,rest,stream,*choices):
+        item=m.build([],[self.lab],self.now)[0]
+        item["demo_replies"]={f"secret-{i}":{"choice":c} for i,c in enumerate(choices)}
+        row=dict(self.lab,status=rest,features={"ws_settlement_v1":{
+            "state":"observed","rest_status":rest,"ws_status":stream}})
+        msg=m.result_text(item,[row])
+        self.assertEqual(row["status"],rest)
+        self.assertNotIn("secret",msg)
+        return msg
+
+    def test_double_green_does_not_override_demo_red(self):
+        msg=self.feedback_case("ACERTO","ACERTO","RED")
+        self.assertTrue(msg.startswith("⚠️ DIVERGÊNCIA • DEMO INFORMADA: RED"))
+        self.assertNotIn("🟢",msg)
+        self.assertNotIn("Concordância",msg)
+
+    def test_demo_green_on_candle_red(self):
+        msg=self.feedback_case("ERRO","ACERTO","GREEN")
+        self.assertTrue(msg.startswith("⚠️ DIVERGÊNCIA • DEMO INFORMADA: GREEN"))
+        self.assertIn("velas • RED",msg)
+
+    def test_feedback_conflict_and_no_vote(self):
+        for choices in (("RED","GREEN","GREEN"),("INVALID",)):
+            self.assertIn("DEMO INCONCLUSIVA",self.feedback_case("ERRO","ERRO",*choices))
+        self.assertIn("Concordância interna",self.feedback_case("ERRO","ERRO","NAO_ENTREI"))
+
+    def test_tie_and_duplicate_agreement(self):
+        msg=self.feedback_case("EMPATE","EMPATE","EMPATE","NAO_ENTREI","EMPATE")
+        self.assertTrue(msg.startswith("DEMO INFORMADA: EMPATE"))
+        self.assertIn("IQ Option não verificada",msg)
