@@ -151,6 +151,14 @@ def independent_rows(asset, frame, diagnostics, quote, now, states):
     return rows
 
 def _continuation(rows,frame,update=None,current=None):
+    if update is None:
+        try:
+            from exhaustion_lab import KEY, observe
+            for row in rows:
+                row["features"] = dict(row["features"], **{KEY: observe(row, frame)})
+        except Exception:
+            import logging
+            logging.getLogger(__name__).warning("Diagnóstico de esgotamento indisponível.")
     try:
         from m5_continuation import annotate
         for row in rows:
@@ -222,7 +230,7 @@ def run_lab_cycle(asset, frame, events, diagnostics, client=None, now=None, quot
         if update is None:
             continue
         if ("extension_guard_v1" in (row.get("features") or {})
-                or row.get("strategy_version")==INDEPENDENT_VERSIONS[1]):
+                or row.get("strategy_version") in INDEPENDENT_VERSIONS.values()):
             try:
                 from quality_audit import ws_comparison
                 features = dict(row["features"])
