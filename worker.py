@@ -332,7 +332,10 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
             logger.info("Sincronização da confirmação: %s", alignment)
         if not RUNNING:
             return {"asset":asset_key,"status":"observed","signal":"AGUARDAR","reason":"Encerramento solicitado.","details":{}}
+        from candle_age_audit import record as record_bar_age
+        fetch_started = datetime.now(timezone.utc)
         data_1m = feed.get_candles(symbol=symbol, interval="1min", outputsize=250, max_age_seconds=150)
+        fetch_returned = datetime.now(timezone.utc)
         research_details = {"enabled": RESEARCH_ENABLED,"quote_alignment":alignment}
         telegram_events = []
         if RESEARCH_ENABLED:
@@ -369,6 +372,8 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                 except Exception:
                     research_details["forex_state"]="error"
                     logger.warning("Forex: pesquisa experimental indisponível.")
+            research_details["bar_age_v1"] = record_bar_age(
+                data_1m, fetch_started, fetch_returned, datetime.now(timezone.utc), "digital_paused")
             _persist_state("twelvedata",outcome,data_1m)
             if RESEARCH_ENABLED and os.getenv("LAB_HORIZONS_ENABLED","true").lower()=="true":
                 try:
@@ -378,6 +383,8 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                     logger.warning("Laboratório: avaliação pendente indisponível.")
             return outcome
         outcome = _analyze_frames(asset_key, data_1m)
+        research_details["bar_age_v1"] = record_bar_age(
+            data_1m, fetch_started, fetch_returned, datetime.now(timezone.utc), "analysis_complete")
         streak, advanced = _update_candidate_streak(asset_key, outcome["signal"], data_1m.index[-1])
         outcome["details"]["candidate_confirmations"] = streak
         outcome["details"]["required_confirmations"] = MIN_CANDIDATE_CONFIRMATIONS
