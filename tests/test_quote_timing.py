@@ -51,3 +51,36 @@ class QuoteTimingTests(unittest.TestCase):
         stream=FakeStream(self.start,[(self.start,self.start-timedelta(seconds=3))])
         self.assertEqual(self.wait(stream)["state"],"aligned")
         self.assertEqual(self.elapsed,0)
+
+    def phase(self, stream, second=6, timeout=65):
+        return wait_for_fresh_quote(stream, timeout, earliest_second=second,
+            clock=lambda:self.start+timedelta(seconds=self.elapsed),
+            monotonic=lambda:self.elapsed, sleep=self.advance)
+
+    def test_wait_until_six_with_current_quote(self):
+        self.start=self.start.replace(second=2)
+        result=self.phase(FakeStream(self.start,[(self.start,self.start)]))
+        self.assertEqual((result["wait_seconds"],result["quote_age_seconds"]),(4,4))
+
+    def test_phase_rechecks_expired_quote(self):
+        self.start=self.start.replace(second=1)
+        tick=self.start+timedelta(seconds=7)
+        stream=FakeStream(self.start,[(self.start,self.start-timedelta(seconds=5)),(tick,tick)])
+        result=self.phase(stream)
+        self.assertEqual((result["wait_seconds"],result["quote_age_seconds"]),(7,0))
+
+    def test_phase_timeout_not_extended(self):
+        self.start=self.start.replace(second=0)
+        result=self.phase(FakeStream(self.start,[(self.start,self.start)]),timeout=3)
+        self.assertEqual(result,{"state":"timeout","wait_seconds":3})
+
+    def test_phase_respects_lead_at_rollover(self):
+        self.start=self.start.replace(second=55)
+        tick=self.start+timedelta(seconds=5)
+        result=self.phase(FakeStream(self.start,[(self.start,self.start),(tick,tick)]))
+        self.assertEqual(result["wait_seconds"],11)
+
+    def test_phase_invalid_settings(self):
+        for bad in (True, -1, 9, 3.5):
+            with self.assertRaises(ValueError):
+                self.phase(None,bad)
