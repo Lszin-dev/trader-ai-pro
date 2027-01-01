@@ -169,13 +169,32 @@ def message(item):
             "Responda aqui com o resultado na IQ em demo: GREEN, RED, EMPATE ou NÃO ENTREI.")
 
 
-def publish(events, independent, clock=utc, db=None, sender=None):
+def bar_state(opened, entry, now):
+    """Latest completed M1 at analysis time, never the bar closing at entry."""
+    if not isinstance(opened, datetime) or opened != opened or opened.utcoffset() is None:
+        return "unknown"
+    opened = opened.astimezone(timezone.utc)
+    if opened.second or opened.microsecond or getattr(opened, "nanosecond", 0):
+        return "unknown"
+    closed = opened + timedelta(minutes=1)
+    if closed > now or entry != now.replace(second=0, microsecond=0)+timedelta(minutes=1):
+        return "unknown"
+    return "latest" if closed == entry-timedelta(minutes=1) else "lagged"
+
+
+def publish(events, independent, clock=utc, db=None, sender=None, *, bar_open=None):
     now=clock()
     if not active(now) or not (events or independent):
         return "inactive_or_empty"
     items=[item for item in build(events,independent,now) if timely(item,now)]
     if not items:
         return "blocked"
+    # All items in this batch are built from the same worker frame and slot.
+    state = bar_state(bar_open, time_of(items[0]["entry"]), now)
+    enforce = os.getenv("M1_DEMO_REQUIRE_LATEST_BAR", "false").lower() == "true"
+    logger.info("M1 demo bar=%s enforce=%s items=%d", state, enforce, len(items))
+    if enforce and state != "latest":
+        return "bar_" + state
     db=db if db is not None else _client()
     locked=m1_feedback.guard(db,time_of(items[0]["entry"]))
     if locked is None:
