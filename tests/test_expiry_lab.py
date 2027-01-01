@@ -67,3 +67,65 @@ class ExpiryLabTests(unittest.TestCase):
         self.assertFalse(saved["features"]["price_sensitivity_v1"]["broker_verified"])
         self.assertEqual(saved["features"]["ws_settlement_v1"]["state"],"unavailable")
         self.assertEqual(row["features"],original)
+
+
+class PreentryCoverage(unittest.TestCase):
+    def setUp(self):
+        self.entry = pd.Timestamp("2027-01-01T12:01:00Z")
+        self.row = dict(ativo="FOREX:EURUSD", provider="twelvedata", eligible=True,
+                        expiration_minutes=1, entry_at=self.entry,
+                        observed_at=self.entry-pd.Timedelta(seconds=55),
+                        registered_at=self.entry-pd.Timedelta(seconds=50))
+
+    def tick(self, seconds, lag=0):
+        return dict(timestamp=self.entry-pd.Timedelta(seconds=seconds),
+                    price=1.06, receive_lag_seconds=lag)
+
+    def check(self, *samples):
+        from expiry_lab import preentry_coverage
+        return preentry_coverage(self.row, samples)
+
+    def test_exact_boundary_and_duplicate(self):
+        got = self.check(self.tick(15,.5), self.tick(15,.5), self.tick(3,1))
+        self.assertEqual((got["timestamps"],got["first_lead_ms"]),(2,14500))
+        self.assertFalse(got["broker_verified"] or got["training_allowed"])
+
+    def test_no_future_or_old_quotes(self):
+        self.assertEqual(self.check(self.tick(60),self.tick(15.01),self.tick(0),
+                                    self.tick(-1))["state"],"no_buffer_evidence")
+
+    def test_receipt_at_entry_is_late(self):
+        self.assertEqual(self.check(self.tick(2,2),self.tick(1,3))["state"],"arrived_too_late")
+
+    def test_bad_ticks(self):
+        self.assertEqual(self.check({}, self.tick(2,-1),self.tick(6,float("nan")),
+                         dict(self.tick(3),price=float("inf")))["state"],"no_buffer_evidence")
+
+    def test_registration_and_scope(self):
+        self.row["registered_at"]=self.entry-pd.Timedelta(seconds=5)
+        self.assertEqual(self.check(self.tick(6))["state"],"no_buffer_evidence")
+        self.row["ativo"]="EURUSD-OTC"
+        self.assertEqual(self.check(self.tick(4))["state"],"unavailable")
+
+    def test_no_naive_time(self):
+        self.row["entry_at"]=self.entry.tz_localize(None)
+        self.assertEqual(self.check(self.tick(4))["state"],"unavailable")
+
+    def test_settlement_keeps_label_and_features(self):
+        from unittest.mock import MagicMock, patch
+        import expiry_lab as lab
+        db=MagicMock()
+        table=db.table.return_value
+        row=dict(self.row, strategy_version=lab.VERSIONS[1],features={"existing":True},
+                 candle_time=self.entry-pd.Timedelta(minutes=3), direction="CALL",
+                 target_at=self.entry+pd.Timedelta(minutes=1))
+        table.select.return_value.eq.return_value.eq.return_value.eq.return_value.lte.return_value.order.return_value.limit.return_value.execute.return_value.data=[row]
+        update={"status":"ERRO"}
+        frame=pd.DataFrame(index=[self.entry])
+        with patch.object(lab,"evaluate_trial",return_value=update), patch.object(lab,"record_independent",return_value=0):
+            lab.run_lab_cycle(row["ativo"],frame,[],{},client=db,
+                              now=self.entry+pd.Timedelta(minutes=3),samples=[self.tick(5)])
+        saved=table.update.call_args.args[0]
+        self.assertEqual(saved["status"],"ERRO")
+        self.assertTrue(saved["features"]["existing"])
+        self.assertEqual(saved["features"]["preentry_coverage_v1"]["first_lead_ms"],5000)
