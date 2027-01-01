@@ -94,3 +94,62 @@ class Continuation(unittest.TestCase):
         self.assertEqual(saved["features"][KEY],row["features"][KEY])
         self.assertTrue(saved["features"]["m5_path_v1"]["strict_five"])
         self.assertNotIn("eligible",saved)
+
+    def pullback(self):
+        p=self.p.copy()
+        p.iloc[11:16]=[1.0009,1.0008,1.0007,1.0009,1.0011]
+        return p
+
+    def trial(self,p,side="CALL"):
+        from m5_continuation import resumption
+        return resumption(dict(self.row,direction=side),self.bars(p))
+
+    def test_pullback_symmetry(self):
+        p=self.pullback()
+        for side,prices in (("CALL",p),("PUT",2-p)):
+            x=self.trial(prices,side)
+            self.assertTrue(x["candidate"])
+            self.assertTrue(x["stale"])
+            self.assertFalse(x["training_allowed"] or x["broker_verified"])
+
+    def test_no_pullback_or_flat(self):
+        self.assertFalse(self.trial(self.p)["candidate"])
+        self.assertFalse(self.trial(self.p*0+1)["candidate"])
+
+    def test_deep_pullback(self):
+        p=self.pullback()
+        for idx in (11,12,13):
+            p=self.pullback()
+            p.iloc[idx]=1.0004
+            self.assertFalse(self.trial(p)["candidate"])
+
+    def test_rebound_spike_or_incomplete(self):
+        for end in (1.002,1.00095,1.0008):
+            p=self.pullback()
+            p.iloc[15]=end
+            self.assertFalse(self.trial(p)["candidate"])
+
+    def test_recovery_no_peeking(self):
+        p=self.pullback()
+        before=self.trial(p)
+        p.iloc[16:]=0.5
+        self.assertEqual(before,self.trial(p))
+
+    def test_missing_and_duplicate_bars(self):
+        p=self.pullback()
+        for broken in (p.drop(p.index[3]),pd.concat([p,p]).sort_index()):
+            with self.assertRaises(ValueError):
+                self.trial(broken)
+
+    def test_frozen_pair_survives_settlement(self):
+        from m5_continuation import RESUMPTION
+        row=deepcopy(self.row)
+        annotate(row,self.bars(self.pullback()))
+        frozen=deepcopy(row)
+        annotate(row,self.bars(self.p))
+        self.assertEqual(row,frozen)
+        update={"status":"ERRO"}
+        annotate(row,self.bars(self.p),update,self.now)
+        self.assertTrue(update["features"][RESUMPTION]["candidate"])
+        self.assertEqual(update["status"],"ERRO")
+        self.assertFalse(row["features"]["eligible"])
