@@ -189,6 +189,43 @@ def record_independent(db,asset,frame,diagnostics,quote,now=None,independent_ins
         independent_inserts.extend(r for r in inserted if r["expiration_minutes"]==1)
     return len(inserted)
 
+def preentry_coverage(row, samples):
+    """Retrospective buffer evidence only. No change to signals or outcomes."""
+    result = dict(state="unavailable", broker_verified=False, training_allowed=False)
+    if (row.get("ativo") != "FOREX:EURUSD" or row.get("provider") != "twelvedata"
+            or row.get("expiration_minutes") != 1 or row.get("eligible") is not True):
+        return result
+    try:
+        entry, observed, registered = (pd.Timestamp(row[k]).tz_convert("UTC")
+                                      for k in ("entry_at","observed_at","registered_at"))
+        if not (entry == entry.floor("min") and observed < entry and registered < entry):
+            return result
+    except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
+        return result
+    usable = set()
+    late = False
+    for sample in samples:
+        try:
+            stamp = pd.Timestamp(sample["timestamp"]).tz_convert("UTC")
+            lag = float(sample["receive_lag_seconds"])
+            price = float(sample["price"])
+            if (not math.isfinite(price) or price <= 0 or not math.isfinite(lag)
+                    or lag < 0 or not max(observed, registered) < stamp < entry
+                    or stamp < entry-pd.Timedelta(seconds=15)):
+                continue
+            lead = (entry-stamp).total_seconds()-lag
+            if lead <= 0:
+                late = True
+            else:
+                usable.add((stamp, lead))
+        except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
+            continue
+    if not usable:
+        return dict(result, state="arrived_too_late" if late else "no_buffer_evidence")
+    return dict(result, state="observed", timestamps=len({t for t,_ in usable}),
+                first_lead_ms=int(max(lead for _,lead in usable)*1000))
+
+
 def run_lab_cycle(asset, frame, events, diagnostics, client=None, now=None, quote=None, samples=(), independent_inserts=None):
     """Run after official notifications. Evaluate both accepted and rejected."""
     db = client
@@ -247,6 +284,13 @@ def run_lab_cycle(asset, frame, events, diagnostics, client=None, now=None, quot
             update["features"] = features
         except Exception:
             pass  # Diagnostics must never block baseline settlement.
+        if row.get("expiration_minutes")==1 and row.get("eligible") is True:
+            try:
+                data = dict(update.get("features", row.get("features") or {}))
+                data["preentry_coverage_v1"] = preentry_coverage(row, samples)
+                update["features"] = data
+            except Exception:
+                pass  # A diagnostic failure cannot suppress settlement.
         _continuation([row],frame,update,current)
         query=db.table(TABLE).update(update).eq("status","PENDENTE")
         for key in KEYS:
