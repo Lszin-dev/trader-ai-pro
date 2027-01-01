@@ -525,7 +525,8 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                 logger.warning("Laboratório indisponível. Só serão usados registros confirmados.")
             if demo_window and RUNNING:
                 try:
-                    delivery=m1_demo.publish(telegram_events, independent_inserts)
+                    delivery=m1_demo.publish(telegram_events, independent_inserts,
+                                             bar_open=data_1m.index[-1])
                     logger.info("M1 demo por modelo: %s",delivery)
                 except Exception:
                     logger.warning("M1 demo indisponível; sem reenvio.")
