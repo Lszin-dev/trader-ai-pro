@@ -361,3 +361,42 @@ class DemoTests(unittest.TestCase):
         msg=self.feedback_case("EMPATE","EMPATE","EMPATE","NAO_ENTREI","EMPATE")
         self.assertTrue(msg.startswith("DEMO INFORMADA: EMPATE"))
         self.assertIn("IQ Option não verificada",msg)
+
+    def test_latest_closed_bar(self):
+        closed = self.entry-timedelta(minutes=1)
+        opened = closed-timedelta(minutes=1)
+        for zone in (timezone.utc, timezone(timedelta(hours=-3))):
+            self.assertEqual(m.bar_state(opened.astimezone(zone), self.entry, closed), "latest")
+        self.assertEqual(m.bar_state(opened-timedelta(minutes=1), self.entry, self.now), "lagged")
+
+    def test_unsafe_bar_bounds(self):
+        opened = self.entry-timedelta(minutes=2)
+        from pandas import NaT
+        for bad in (None, NaT, opened.isoformat(), opened.replace(tzinfo=None),
+                    opened+timedelta(seconds=1), opened+timedelta(microseconds=1),
+                    opened+timedelta(minutes=1)):
+            self.assertEqual(m.bar_state(bad,self.entry,self.now),"unknown")
+        self.assertEqual(m.bar_state(opened,self.entry,self.entry),"unknown")
+
+    @patch.dict(os.environ, {"M1_DEMO_REQUIRE_LATEST_BAR":"true"})
+    def test_block_before_claim(self):
+        for bar,reason in ((None,"unknown"),(self.entry-timedelta(minutes=3),"lagged")):
+            result=m.publish([self.event],[self.lab],lambda:self.now,self.db,self.send,bar_open=bar)
+            self.assertEqual(result,"bar_"+reason)
+            self.assertFalse(self.db.mock_calls)
+            self.send.assert_not_called()
+
+    def test_shadow_preserves_delivery(self):
+        with patch.object(m,"_publish_one",return_value="sent") as send:
+            result=m.publish([self.event],[],lambda:self.now,self.db,self.send,
+                             bar_open=self.entry-timedelta(minutes=3))
+            self.assertEqual(result,"sent")
+            send.assert_called_once()
+
+    @patch.dict(os.environ, {"M1_DEMO_REQUIRE_LATEST_BAR":"true"})
+    def test_latest_still_checks_guard(self):
+        with patch.object(m.m1_feedback,"guard",return_value=None):
+            result=m.publish([self.event],[],lambda:self.now,self.db,self.send,
+                             bar_open=self.entry-timedelta(minutes=2))
+            self.assertEqual(result,"guard_unavailable")
+            self.send.assert_not_called()
