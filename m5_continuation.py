@@ -49,6 +49,32 @@ def observe(row, frame):
                 broker_verified=False, training_allowed=False)
 
 
+RESUMPTION = "m5_resumption_v1"
+
+
+def resumption(row, frame):
+    """Shadow hypothesis on closed M1 bars only. Never substitute missing bars."""
+    _, _, observed, candle, sign = context(row)
+    lag = (observed-candle-MIN).total_seconds()
+    if row["status"] != "PENDENTE" or lag > 120:
+        raise ValueError("stale")
+    bars = window(frame, candle-15*MIN, 16)
+    # Integer micro-pips avoid asymmetric comparisons near equality.
+    values = [sign*round(float(p)*10**10) for p in bars.close]
+    moves = [b-a for a,b in zip(values,values[1:])]
+    impulse = values[10]-values[0]
+    dip = values[10]-min(values[11:14])
+    checks = dict(early_trend=values[0] < values[5] < values[10],
+                  distributed=sum(x>0 for x in moves[:10]) >= 6,
+                  shallow_dip=values[13] < values[10] and 2*dip <= impulse,
+                  two_steps=min(moves[-2:]) > 0,
+                  recovered=values[15] >= values[10],
+                  bounded_rebound=2*max(moves[-2:]) <= impulse)
+    return dict(state="observed", candidate=all(checks.values()), checks=checks,
+                lag_seconds=round(lag,3), stale=lag>=60,
+                broker_verified=False, training_allowed=False)
+
+
 def measure(row, frame, now):
     entry,target,_,_,sign = context(row)
     if pd.Timestamp(now)<target+MIN:
@@ -76,6 +102,12 @@ def annotate(row,frame,update=None,now=None):
     except Exception:
         result={"state":"unavailable"}
     if update is None:
-        row["features"]=dict(data,**{KEY:result})
+        if KEY in data or RESUMPTION in data:
+            return  # Never revise a frozen decision with later observations.
+        try:
+            trial = resumption(row, frame)
+        except Exception:
+            trial = {"state":"unavailable"}
+        row["features"]=dict(data,**{KEY:result,RESUMPTION:trial})
     else:
         update["features"]=dict(update.get("features",data),m5_path_v1=result)
