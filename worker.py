@@ -328,7 +328,13 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
         pending = any(state and not state.get("revalidated") and int(state.get("count",0)) > 0
                       for state in relevant_states)
         if pending and _STREAM is not None and _STREAM.symbol == symbol.upper():
-            alignment = wait_for_fresh_quote(_STREAM,stop_requested=lambda:not RUNNING)
+            # Isolated timing trial. Same scheduled read and original quote age limits.
+            trial = (RESEARCH_ENABLED and symbol.upper() == "EUR/USD" and
+                     os.getenv("EURUSD_PHASE_TRIAL", "false").lower() == "true")
+            options = {"earliest_second": 6} if trial else {}
+            alignment = wait_for_fresh_quote(_STREAM,stop_requested=lambda:not RUNNING, **options)
+            if trial:
+                alignment = dict(alignment, trial_min_second=6)
             logger.info("Sincronização da confirmação: %s", alignment)
         if not RUNNING:
             return {"asset":asset_key,"status":"observed","signal":"AGUARDAR","reason":"Encerramento solicitado.","details":{}}
