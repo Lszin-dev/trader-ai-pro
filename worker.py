@@ -31,6 +31,7 @@ from reliability import advance_confirmation, closed_five_minute, validate_ohlc,
 from quota_budget import DailyBudget, adaptive_scan_interval
 from quote_timing import wait_for_fresh_quote
 from research import create_trials, record_trials, settle_pending
+from exhaustion_lab import record_with_context
 from shadow_research import observe_profiles, register_profiles
 from telegram_results import record_signal_receipt, poll_results_and_daily
 from digital_publication_guard import digital_publication_enabled, digital_publication_state
@@ -408,7 +409,7 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                             and 0 <= (pd.Timestamp(observed) - (data_1m.index[-1] + pd.Timedelta(minutes=1))).total_seconds() <= 150):
                             rows = create_trials("twelvedata", asset_key, data_1m.index[-1], observed, outcome["signal"],
                                 outcome["details"]["technical_score"], {"metrics": outcome["details"]["metrics"], "checks": outcome["details"]["checks"], "confirmations": streak})
-                            inserted = record_trials(rows).data or [] if can_schedule(observed,rows[0]["entry_at"]) and can_schedule(entry=rows[0]["entry_at"]) else []
+                            inserted = record_with_context(rows, data_1m, record_trials).data or [] if can_schedule(observed,rows[0]["entry_at"]) and can_schedule(entry=rows[0]["entry_at"]) else []
                             research_details["recorded"] = bool(inserted)
                             if len(inserted) == 2:
                                 _CANDIDATE_STATE[asset_key]["revalidated"] = True
@@ -458,7 +459,10 @@ def scan_twelvedata_symbol(feed, symbol: str) -> Dict[str, object]:
                         quote = _revalidate_twelvedata(feed, symbol, asset_key + ":shadow")
                     shadow_now = datetime.now(timezone.utc)
                     events = register_profiles(_SHADOW_STATES, asset_key, profiles, diagnostics,
-                                               data_1m.index[-1], quote, now=shadow_now) if can_schedule(shadow_now) else []
+                                               data_1m.index[-1], quote, now=shadow_now,
+                                               recorder=lambda batch: record_with_context(
+                                                   batch, data_1m, record_trials)
+                                               ) if can_schedule(shadow_now) else []
                     if events:
                         research_details["experimental_events"] = events
                         telegram_events.extend(dict(item, asset=asset_key) for item in events)
