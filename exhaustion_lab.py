@@ -30,6 +30,12 @@ def observe(row, frame):
         sign = 1 if side == "CALL" else -1
         steps = [round(sign * float(x)*10000, 6) for x in bars.close.diff().tail(4)]
         bodies = (bars.close-bars.open).tail(4)*sign
+        # Consecutive bodies ending at the exact decision candle. Cap at 10.
+        streak = 0
+        for body in reversed(((bars.close-bars.open).tail(10)*sign).tolist()):
+            if body <= 0:
+                break
+            streak += 1
         aligned = int((bodies > 0).sum())
         run = sum(x > 0 for x in steps) >= 3 or aligned >= 3
         fading = steps[-3] > steps[-2] > steps[-1] > 0
@@ -39,6 +45,7 @@ def observe(row, frame):
         age = (now-candle-MIN).total_seconds()
         return dict(state="observed", closed_at=guard["closed_at"],
                     age_seconds=age, stale=age >= 60, aligned_bodies=aligned,
+                    consecutive_bodies_capped_10=streak,
                     signed_steps_pips=steps, run=run, fading=fading,
                     reversal=reversal, rejection=rejection, stretched=stretched,
                     extension_atr=guard["extension_ema9_atr"],
@@ -47,3 +54,19 @@ def observe(row, frame):
                     broker_verified=False, training_allowed=False)
     except (KeyError, TypeError, ValueError, AttributeError, ArithmeticError, IndexError):
         return missing
+
+
+def record_with_context(rows, frame, recorder):
+    """Annotate each prospective baseline from its own frame, never from another model."""
+    for row in rows:
+        try:
+            if (row.get("status") != "PENDENTE" or row.get("ativo") != "FOREX:EURUSD"
+                    or row.get("provider") != "twelvedata" or row.get("expiration_minutes") != 1
+                    or KEY in (row.get("features") or {})):
+                continue
+            result = observe(row, frame)
+            row["features"] = dict(row.get("features") or {}, **{KEY: result})
+        except Exception:
+            # Optional diagnostics cannot suppress the original write.
+            continue
+    return recorder(rows)
